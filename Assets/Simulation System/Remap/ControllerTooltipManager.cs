@@ -3,6 +3,10 @@ using UnityEngine;
 using SimulationSystem.V02.Assistant;
 public class ControllerTooltipController : MonoBehaviour
 {
+
+    public static ControllerTooltipController Instance;
+
+
     [Header("Left Visual Swap")]
     [SerializeField] private GameObject leftHandModel;
     [SerializeField] private GameObject leftControllerModel;
@@ -24,6 +28,11 @@ public class ControllerTooltipController : MonoBehaviour
 
     private bool tooltipsVisible;
 
+    private void Awake()
+    {
+        if (Instance != null && Instance != this) { Destroy(gameObject); return; }
+        Instance = this;
+    }
     [ContextMenu("Show Tooltips")]
     public void ShowTooltips()
     {
@@ -83,5 +92,14 @@ public class ControllerTooltipController : MonoBehaviour
 
         ui.localPosition = endLocal;
         ui.localScale = endScale;
+    }
+
+    public GrabPinchDetector GetRightController()
+    {
+        return rightControllerModel.GetComponentInParent<GrabPinchDetector>();
+    }
+    public GrabPinchDetector GetLeftController()
+    {
+        return leftControllerModel.GetComponentInParent<GrabPinchDetector>();
     }
 }

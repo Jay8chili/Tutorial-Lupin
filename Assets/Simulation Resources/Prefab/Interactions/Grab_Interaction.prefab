@@ -171,7 +171,7 @@ MonoBehaviour:
   OnInteractionCompletedEvent:
     m_PersistentCalls:
       m_Calls: []
-  DontReleaseOnStateEnd: 0
+  DontRelaseOnStateEnd: 0
   grabBehaviourOverride: 1
   grabThisObjectIn: 2
   resetTimer: 0

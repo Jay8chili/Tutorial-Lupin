@@ -460,13 +460,118 @@ public class AssessmentManager : MonoBehaviour
                       $"-{penalty:F1} | Interaction score now: {_currentInteractionRecord.scoreAwarded:F1}/{_currentInteractionRecord.maxScore:F1} | " +
                       $"State score now: {_currentStateRecord?.stateFinalScore:F1}/{_currentStateRecord?.stateMaxScore:F1}");
         }
+        // Pause, never toggle: if a panel interrupt already paused the sim, a toggle would RESUME it.
+        SimulationManager.Instance.PauseSimulation();
+
+        // if something is held, resetting
+        if (ControllerTooltipController.Instance.GetLeftController().hasGrabbedObject != false || ControllerTooltipController.Instance.GetRightController().hasGrabbedObject != false)
+        {
+            //Debug.Log("[SimulationManager] Pinch detector not false " + " " + ControllerTooltipController.Instance.GetRightController().currentGrab.name);
+            var leftGrabPinchDetector = ControllerTooltipController.Instance.GetLeftController();
+            var rightGrabPinchDetector = ControllerTooltipController.Instance.GetRightController();
+
+            if (leftGrabPinchDetector.hasGrabbedObject != false)
+            {
+                if (SimulationManager.Instance.currentState.currentInteraction is DetectInteraction)
+                {
+
+                    if (SimulationManager.Instance.currentState.currentInteraction.GetComponent<DetectInteraction>().ObjectsToBeDetectedList[0].GetComponent<GrabInteraction>() == leftGrabPinchDetector.currentGrab)
+                    {
+                        //check the flags of grabpinchdetector and make sure they retain their values
+                        //we will do it when the sim is unpaused/Resumed
+                    }
+                    else
+                    {
+                        //force ungrab here, this aint the grab we want in this interaction 
+                        leftGrabPinchDetector.currentGrab.OnPinchCanceledDuringHint();
+                    }
+                }
+                else if(SimulationManager.Instance.currentState.currentInteraction is GrabInteraction)
+                {
+                    if (SimulationManager.Instance.currentState.currentInteraction == leftGrabPinchDetector.currentGrab)
+                    {
+                        //check the flags of grabpinchdetector and make sure they retain their values
+                        //we will do it when the sim is unpaused/Resumed
+                        leftGrabPinchDetector.currentGrab.ForceUngrab();
+                    }
+                    else
+                    {
+                        //force ungrab here, this aint the grab we want in this interaction 
+                        leftGrabPinchDetector.currentGrab.OnPinchCanceledDuringHint();
+                    }
+                }
+
+            }
+            else
+            {
+
+                if (SimulationManager.Instance.currentState.currentInteraction is DetectInteraction)
+                {
+
+                    if (SimulationManager.Instance.currentState.currentInteraction.GetComponent<DetectInteraction>().ObjectsToBeDetectedList[0].GetComponent<GrabInteraction>() == rightGrabPinchDetector.currentGrab)
+                    {
+                        //check the flags of grabpinchdetector and make sure they retain their values
+                        //we will do it when the sim is unpaused/Resumed
+
+                    }
+                    else
+                    {
+                        //force ungrab here, this aint the grab we want in this interaction 
+                        rightGrabPinchDetector.currentGrab.OnPinchCanceledDuringHint();
+
+                    }
+
+                }
+                else if (SimulationManager.Instance.currentState.currentInteraction is GrabInteraction)
+                {
+                    if (SimulationManager.Instance.currentState.currentInteraction == rightGrabPinchDetector.currentGrab)
+                    {
+                        //check the flags of grabpinchdetector and make sure they retain their values
+                        //we will do it when the sim is unpaused/Resumed
+                        rightGrabPinchDetector.currentGrab.ForceUngrab();
+
+                    }
+                    else
+                    {
+                        //force ungrab here, this aint the grab we want in this interaction 
+                        rightGrabPinchDetector.currentGrab.OnPinchCanceledDuringHint();
+                    }
+                }
+            }
+        }
+        // if nothing is held, resetting
+        if (SimulationManager.Instance.currentState.currentInteraction is DetectInteraction)
+        {
+            DetectInteraction current = SimulationManager.Instance.currentState.currentInteraction as DetectInteraction;
+            if (current.TeleportObjectToDetect)
+            {
+                current.ObjectsToBeDetectedList[0].GetComponent<GrabInteraction>().ResetBegining();
+            }
+        }
 
         AssistantManager.Instance?.ShowHintPrompt(_currentSimState);
         //EnableVisualsForInteraction(_currentInteraction);
-        SimulationManager.Instance.TogglePause();
-
         // Reset wrong grabs on hint — disable and force ungrab
         ResetWrongGrabs();
+
+        // Last, so anything wired to it sees the paused sim and the prompt already running.
+        InvokeHintClickedEvent();
+    }
+
+    /// <summary>Fires the active interaction's own InteractionAssessmentConfig.onHintClicked, if it has one.</summary>
+    private void InvokeHintClickedEvent()
+    {
+        if (_currentInteraction == null || _currentSimState == null) return;
+
+        var controller = _currentSimState.GetComponent<AssessmentController>();
+        var config = controller != null
+            ? controller.interactionConfigs.Find(c => c != null && c.interaction == _currentInteraction)
+            : null;
+
+        if (config?.onHintClicked == null) return;
+
+        AssessmentLog($"Hint clicked — invoking onHintClicked for '{_currentInteraction.name}'.");
+        config.onHintClicked.Invoke();
     }
 
     // ─────────────────────────────────────────────
@@ -560,9 +665,11 @@ public class AssessmentManager : MonoBehaviour
         if (_currentStateRecord != null)
             _currentStateRecord.hintTaken = true;
 
+        // Pause BEFORE the prompt and never toggle: ShowHintPrompt's panel interrupt may itself
+        // pause the sim, and the old toggle-after-prompt then flipped it straight back to running.
+        SimulationManager.Instance.PauseSimulation();
         AssistantManager.Instance?.ShowHintPrompt(_currentSimState);
         //EnableVisualsForInteraction(_currentInteraction);
-        SimulationManager.Instance.TogglePause();
         ResetWrongGrabs();
     }
 
@@ -688,7 +795,6 @@ public class AssessmentManager : MonoBehaviour
         if (interaction is GrabInteraction grab)
         {
             grab.grabHighlightController.HideHighlight();
-            interaction.SetRadialUIVisible(false);
         }
         else if (interaction is DetectInteraction detect)
         {
@@ -702,25 +808,43 @@ public class AssessmentManager : MonoBehaviour
                 if (grabComp != null)
                     grabComp.grabHighlightController.HideHighlight();
             }
-
-            interaction.SetRadialUIVisible(false);
         }
         else if (interaction is GazeInteraction)
         {
             var renderer = interaction.GetComponent<MeshRenderer>();
             if (renderer != null) renderer.enabled = false;
-            interaction.SetRadialUIVisible(false);
         }
+
+        // Never hide the progress indicator of an interaction the player is ALREADY
+        // performing. GazeInteraction.StartInteraction starts its raycast coroutine,
+        // whose first iteration runs synchronously - so if the player is already
+        // looking at the target it fires OnInteractionStart (and Show()) before
+        // SimulationState.RunSequence even reaches this call. Hiding here would then
+        // blank a timer that is actively counting, until a suspend/restart re-showed
+        // it. The highlight/outline/renderer hiding above still applies either way:
+        // those are location hints, this is live feedback.
+        //
+        // Safe for the Idle/UI types that fall through the checks above - RadialUI is
+        // null on the base, so this is a no-op for anything without one.
+        if (!interaction.IsEngaged)
+            interaction.SetRadialUIVisible(false);
     }
 
     private void EnableVisualsForInteraction(Interactions interaction)
     {
         if (interaction == null) return;
 
+        // The highlight is a "pick this up" location hint - an object already in the
+        // player's hand must not get it. Without this check the post-hint reveal lit up
+        // a held object on every step that is not a teleport step (those re-hide it in
+        // AssistantManager.HidePromptAfter; nothing else did).
         if (interaction is GrabInteraction grab)
         {
-            grab.grabHighlightController.ShowHighlight();
-            interaction.SetRadialUIVisible(true);
+            if (!grab.isGrabbed)
+            {
+                grab.grabHighlightController.ShowHighlight();
+                interaction.SetRadialUIVisible(true);
+            }
         }
         else if (interaction is DetectInteraction detect)
         {
@@ -733,8 +857,12 @@ public class AssessmentManager : MonoBehaviour
                 var grabComp = obj.GetComponent<GrabInteraction>();
                 if (grabComp != null)
                 {
-                    grabComp.grabHighlightController.ShowHighlight();
-                    grabComp.SetRadialUIVisible(true);
+                    if (!grabComp.isGrabbed)
+                    {
+                        grabComp.grabHighlightController.ShowHighlight();
+                        grabComp.SetRadialUIVisible(true);
+                    }
+
                 }
             }
 
@@ -754,9 +882,16 @@ public class AssessmentManager : MonoBehaviour
 
     private InteractionAssessmentRecord FindInteractionRecord(Interactions interaction)
     {
-        if (_currentStateRecord == null || interaction == null) 
-        
+        if (_currentStateRecord == null || interaction == null)
+
         {
+            // Detached record: nothing written to it reaches the session, and its
+            // zero hintPenalty makes every penalty a no-op. That is a silent
+            // scoring failure, so say so - reaching here means an interaction
+            // started before BeginState created this state's records.
+            Debug.LogWarning($"[Assessment] No state record when '{(interaction != null ? interaction.name : "null")}' " +
+                             "started - its score and penalties will not be recorded.");
+
             return new InteractionAssessmentRecord
             {
                 interactionName = "Prompt",
@@ -767,9 +902,18 @@ public class AssessmentManager : MonoBehaviour
                 wrongDetectCount = 0,
                 wrongGrabCount = 0
             };
-            
-            }
-        return _currentStateRecord.interactions.Find(r => r.interactionName == interaction.name);
+
+        }
+
+        InteractionAssessmentRecord found = _currentStateRecord.interactions.Find(r => r.interactionName == interaction.name);
+
+        // Null here means the AssessmentController has no config for this
+        // interaction, so every penalty against it is dropped on the floor.
+        if (found == null)
+            Debug.LogWarning($"[Assessment] '{interaction.name}' has no entry in '{_currentStateRecord.stateName}'s " +
+                             "AssessmentController - it cannot be scored or penalised.");
+
+        return found;
     }
 
     private void RecalculateStateFinalScore()

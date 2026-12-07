@@ -86,7 +86,7 @@ public class GrabInteraction : Interactions, IGrab
     [Header("Reset")]
     public bool resetOnRelease;
     [Min(0f)]
-    public float resetDelay = 2f;
+    public float resetDelay = 0.1f; // if nothing else is using this, should be fine , used to be 2f { ie 2 seconds }
     [Min(0.01f)]
     public float resetDuration = 0.5f;
     public Ease resetEase = Ease.OutCubic;
@@ -154,7 +154,7 @@ public class GrabInteraction : Interactions, IGrab
             LeftControllerBakedPose = new(poseControllerLeft.poseType, poseControllerLeft.handedness, poseControllerLeft.jointSnapshots, poseControllerLeft.triggerValue, poseControllerLeft.gripValue, poseControllerLeft.hasAnchorData, poseControllerLeft.handToObjectRotOffset, poseControllerLeft.objToContactLS, poseControllerLeft.recordedObjectWorldRotation, poseControllerLeft.recordedPinchToObjectDistance, poseControllerLeft.recordedPinchToObjectDirLS);
             hasBakedLeftControllerPose = true;
         }
-      
+
 
     }
 
@@ -381,7 +381,7 @@ public class GrabInteraction : Interactions, IGrab
         base.StopInteraction();          // sets canInteract = false
         CancelProximityTimer();
         if (_isGrabbed && !DontReleaseOnStateEnd) ReleaseInternal();
-    }  
+    }
 
     public override void ResetInteraction()
     {
@@ -818,6 +818,31 @@ public class GrabInteraction : Interactions, IGrab
         }
     }
 
+    public void OnPinchCanceledDuringHint()
+    {
+        if (_isGrabbed)
+        {
+            _isGrabbed = false;
+            _handRoot = null;
+
+            _handLock?.UnlockPose();
+            _handLock = null;
+
+            _controllerLock?.UnlockPose();
+            _controllerLock = null;
+
+            _activePose = null;
+
+            // Clear the detector's held-object state for proximity grabs so
+            // it doesn't think it's still holding the object after release.
+            _proximityGrabbedByDetector?.ClearCurrentGrab();
+            _proximityGrabbedByDetector = null;
+
+
+            onReleased?.Invoke();
+            BeginReset();
+        }
+    }
     // ── Pose resolution ──────────────────────────────────────────────────────
 
     private IPoseSource ResolvePose(InputMode mode, Handedness hand)
@@ -937,6 +962,14 @@ public class GrabInteraction : Interactions, IGrab
         }
     }
 
+    // waheguru chal ja
+    public void ResetBegining()
+    {
+        var moveHelper = gameObject.GetComponent<MoveToHelper>();
+        moveHelper.StopFollowingHeadAnchor();
+        BeginReset();
+        Debug.Log("ResetBegining");
+    }
 
     // ── Release ── helpers ───────────────────────────────────────────────────
 
@@ -950,6 +983,7 @@ public class GrabInteraction : Interactions, IGrab
     {
         _suppressNextReset = true;
         OnPinchCanceled();
+
     }
 
     // ── Reset ────────────────────────────────────────────────────────────────
@@ -1008,7 +1042,7 @@ public class GrabInteraction : Interactions, IGrab
             CachedMaterialDictonary.Add(rend, materialList);
         }
 
-       
+
     }
     public void ResetObjectAfterDetect(MyTransform destination, float duration)
     {
@@ -1016,7 +1050,7 @@ public class GrabInteraction : Interactions, IGrab
     }
     private IEnumerator MoveObjectToDiscard(Transform obj, MyTransform destination, float duration)
     {
-      
+
         float timeInThisRoutine = 0;
         while (true)
         {
@@ -1039,7 +1073,7 @@ public class GrabInteraction : Interactions, IGrab
 
 
     public void ResetHighlightedShader()
-    { 
+    {
         grabHighlightController.HideHighlight();
     }
     #endregion

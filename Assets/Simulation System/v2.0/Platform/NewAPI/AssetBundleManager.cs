@@ -144,6 +144,19 @@ public class AssetBundleManager : MonoBehaviour
 
     public void LoadAssetBundle(string path, string key)
     {
+        // An empty path reaches AssetBundle.LoadFromFileAsync as "" and surfaces as
+        // the opaque "Unable to open archive file:" with a blank name. Fail here
+        // instead, and close the progress bar - leaving it open would make
+        // IsProgressBarAvailable() true forever, so every later card click would
+        // silently show "please wait" and nothing would ever launch again.
+        if (string.IsNullOrEmpty(path))
+        {
+            Debug.LogWarning($"[AssetBundleManager] No local path for bundle '{key}' - not downloaded yet?");
+
+            if (ProgressBarManager.Instance) ProgressBarManager.Instance.CloseProgress("Failed");
+            return;
+        }
+
         CurrentBundleCode = key;
         StartCoroutine(LoadAssetBundleRoutine(path, key));
     }
@@ -164,6 +177,9 @@ public class AssetBundleManager : MonoBehaviour
 
         if (loadedBundle == null)
         {
+            Debug.LogWarning($"[AssetBundleManager] Could not open bundle '{key}' at '{path}'.");
+
+            if (ProgressBarManager.Instance) ProgressBarManager.Instance.CloseProgress("Failed");
             yield break;
         }
 
@@ -184,7 +200,6 @@ public class AssetBundleManager : MonoBehaviour
 
             yield return null;
         }
-
         if (ProgressBarManager.Instance)
         {
             ProgressBarManager.Instance.CloseProgress();

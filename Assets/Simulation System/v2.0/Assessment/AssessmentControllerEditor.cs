@@ -12,9 +12,13 @@ public class AssessmentControllerEditor : UnityEditor.Editor
     private SerializedProperty _contaminationMessage;
     private SerializedProperty _firstAirMessage;
     private SerializedProperty _hintTakenMessage;
+    private SerializedProperty _onAssessmentStart;
+    private SerializedProperty _onAssessmentEnd;
 
     private void OnEnable()
     {
+        _onAssessmentStart = serializedObject.FindProperty("OnAssessmentStart");
+        _onAssessmentEnd = serializedObject.FindProperty("OnAssessmentEnd");
         _interactionConfigs = serializedObject.FindProperty("interactionConfigs");
         _contaminationAssessed = serializedObject.FindProperty("contaminationAssessed");
         _firstAirAssessed = serializedObject.FindProperty("firstAirAssessed");
@@ -57,6 +61,7 @@ public class AssessmentControllerEditor : UnityEditor.Editor
             var wotdProp = config.FindPropertyRelative("WOTD");
             var wrongGrabPenProp = config.FindPropertyRelative("wrongGrabPenalty");
             var wrongGrabsProp = config.FindPropertyRelative("wrongGrabs");
+            var onHintClickedProp = config.FindPropertyRelative("onHintClicked");
 
             bool isDetect = interactionProp.objectReferenceValue is DetectInteraction;
             bool isGrab = interactionProp.objectReferenceValue is GrabInteraction;
@@ -100,12 +105,20 @@ public class AssessmentControllerEditor : UnityEditor.Editor
                 EditorGUILayout.PropertyField(wrongGrabsProp, new GUIContent("Wrong Grabs"), true);
             }
 
+            EditorGUILayout.Space(2);
+            EditorGUILayout.PropertyField(onHintClickedProp, new GUIContent("On Hint Clicked"));
+
             EditorGUILayout.EndVertical();
             EditorGUILayout.Space(4);
         }
 
         if (GUILayout.Button("+ Add Interaction Config"))
             _interactionConfigs.InsertArrayElementAtIndex(_interactionConfigs.arraySize);
+
+        EditorGUILayout.Space(8);
+        EditorGUILayout.LabelField("Events", EditorStyles.boldLabel);
+        EditorGUILayout.PropertyField(_onAssessmentStart, new GUIContent("On Assessment Start"));
+        EditorGUILayout.PropertyField(_onAssessmentEnd, new GUIContent("On Assessment End"));
 
         serializedObject.ApplyModifiedProperties();
     }

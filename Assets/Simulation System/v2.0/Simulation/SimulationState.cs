@@ -112,6 +112,17 @@ public class SimulationState : MonoBehaviour
     {
         onStateStart.RemoveListener(StateStartDelayedEvents);
         onStateComplete.RemoveListener(StateCompleteDelayedEvents);
+
+        // PromptCompleted and TeleportCompleted are STATIC events, so destroying
+        // this state does not unhook them. StartState subscribes and the handlers
+        // only unsubscribe when they fire - if the scene is torn down mid-prompt
+        // (returning home, restarting), the dead state stays registered and the
+        // next PromptCompleted calls StartCoroutine on a destroyed object:
+        // MissingReferenceException out of AssistantManager.RunPromptSequence.
+        // Removing a handler that was never added is a no-op, so this is safe
+        // to do unconditionally.
+        AssistantManager.PromptCompleted -= OnPromptDone;
+        TeleportManager.TeleportCompleted -= OnTeleportDone;
     }
     public void StartState(SimulationManager stateMachine, bool isRestore = false)
     {
@@ -126,16 +137,31 @@ public class SimulationState : MonoBehaviour
         else
             CaptureState();
 
+        // FIRST, before anything can start an interaction. BeginState is what
+        // creates this state's per-interaction score records, and an interaction
+        // that starts before them finds none: OnInteractionStarted falls back to a
+        // detached "Prompt" record with hintPenalty 0, so the first hint on that
+        // step deducts nothing and the step still reports full marks. It only
+        // scored correctly on a second hint because pausing and resuming re-ran
+        // OnInteractionStarted, by which time the records existed.
+        //
+        // EvaluateStateInteractions used to run first and can start an interaction
+        // synchronously (a coroutine runs up to its first yield inside the call
+        // that starts it), so the race fired on any step whose first interaction
+        // begins immediately.
+        AssessmentManager.Instance?.BeginState(this); // Notify the AssessmentManager that this state has begun, so it can start tracking for any assessments linked to this state
+
         //Checks what type/s of interaction this state has
         //This also handles Prompt Audio
         AssistantManager.Instance?.EvaluateStateInteractions(this);
 
         AssistantManager.Instance?.SetProgressFromSimulation(); // set the assistant progress bar based on the current state index in the SimulationManager
 
-        AssessmentManager.Instance?.BeginState(this); // Notify the AssessmentManager that this state has begun, so it can start tracking for any assessments linked to this state
-
         onStateStart.Invoke();
-       
+        if (SimulationManager.Instance.simulationMode == SimulationMode.Assessment)
+        {
+            this.gameObject.GetComponent<AssessmentController>().OnAssessmentStart?.Invoke();
+        }
         if (MoveToNextStepAfterAudio)
             return;     // AssistantManager.HidePromptAfter handles MoveToNextState
 
@@ -168,6 +194,11 @@ public class SimulationState : MonoBehaviour
     private void OnPromptDone()
     {
         AssistantManager.PromptCompleted -= OnPromptDone; // Unsubscribe immediately
+
+        // Belt and braces: a static event can still reach a state that has been
+        // destroyed but not yet finalized, and StartCoroutine on it throws.
+        if (this == null || !isActiveAndEnabled) return;
+
         sequenceCoroutine = StartCoroutine(RunSequence());
     }
 
@@ -316,7 +347,9 @@ public class SimulationState : MonoBehaviour
         AssessmentManager.Instance?.CloseState();   // Notify the AssessmentManager that this state has completed, so it can close out any assessments linked to this state
 
         //AssistantManager.Instance.SetProgressFromSimulation();
-
+        if (SimulationManager.Instance.simulationMode == SimulationMode.Assessment) { 
+            this.gameObject.GetComponent<AssessmentController>().OnAssessmentEnd?.Invoke();
+        }
         // Wait before notifying SimulationManager to advance
         if (delayAfterState > 0f)
             StartCoroutine(DelayedNotify());

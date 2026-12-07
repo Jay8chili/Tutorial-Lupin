@@ -31,7 +31,7 @@ public class ProgressDataContainer : MonoBehaviour
         TextCompat.ResolveUniText(ref simNameUni, simName);
     }
 
-    public void SetData(int totalAttempts,int guidedAttempts,int assessmentAttempts, int score, int timeSpent, string simName=null)
+    public void SetData(int totalAttempts,int guidedAttempts,int assessmentAttempts, float score, int timeSpent, string simName=null)
     {
         TextCompat.SetText(totalAttemptsUni, this.totalAttempts, totalAttempts.ToString());
         TextCompat.SetText(guidedAttemptsUni, this.guidedAttempts, guidedAttempts.ToString());

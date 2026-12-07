@@ -22,6 +22,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using SimulationSystem.V02.Utility;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -44,6 +45,12 @@ namespace SimulationSystem.V02.Editor
 
         // The mesh or parent GO to highlight when this step is active
         public GameObject partReference;
+
+        // Build a GrabInteraction from partReference so the player can pick it up
+        public bool makeGrabbable = false;
+
+        // Add a Confirm UI (static UI interaction) — the step waits for the confirm click
+        public bool addConfirm = true;
 
         // Teleport
         public bool teleportOnStart = false;
@@ -68,12 +75,25 @@ namespace SimulationSystem.V02.Editor
                  "Must have FamiliarizationUIPanel on its root with nameLabel and descriptionLabel wired.")]
         public GameObject uiPanelPrefab;
 
+        [Tooltip("Prefab with FamiliarizationUIPanel + UIInteraction + CustomButton " +
+                 "(e.g. Familiarization_UIWithConfirm). Added to each step as a static UI interaction.")]
+        public GameObject confirmUIPrefab;
+
         [Tooltip("Prefab to instantiate for each Station I-button. " +
                  "Must have a Collider. StationIButton component is added automatically.")]
         public GameObject iButtonPrefab;
 
         [Tooltip("Parent Transform that holds all instantiated I-button GameObjects.")]
         public Transform iButtonParent;
+
+        [Tooltip("Prefab instantiated for steps whose Part Object is marked grabbable.")]
+        public GameObject grabPrefab;
+
+        [Tooltip("Parent Transform for generated Grab GameObjects.")]
+        public Transform grabParent;
+
+        [Tooltip("World-space offset from the Part Object's position applied to each UI panel.")]
+        public Vector3 panelOffset = Vector3.zero;
 
         // ── TSV ───────────────────────────────────────────────────────────────
         private string _tsvPath = string.Empty;
@@ -121,8 +141,15 @@ namespace SimulationSystem.V02.Editor
             uiPanelPrefab = ObjFieldTooltip<GameObject>(
                 "UI Panel Prefab",
                 "Prefab instantiated for each step's world-space description panel. " +
-                "Must have FamiliarizationUIPanel on its root with nameLabel and descriptionLabel already wired.",
+                "Must have FamiliarizationUIPanel on its root with nameLabel and descriptionLabel already wired. " +
+                "Assigned as the state's Static UI Prompt panel.",
                 uiPanelPrefab, false);
+            confirmUIPrefab = ObjFieldTooltip<GameObject>(
+                "Confirm UI Prefab",
+                "Prefab with FamiliarizationUIPanel + UIInteraction + CustomButton " +
+                "(e.g. Familiarization_UIWithConfirm). Added to each step's interactions as a static " +
+                "UI interaction, so the step waits for the confirm click. Leave empty to auto-advance after audio.",
+                confirmUIPrefab, false);
             iButtonPrefab = ObjFieldTooltip<GameObject>(
                 "I-Button Prefab",
                 "Prefab instantiated for each Station step. Must have a Collider. " +
@@ -132,6 +159,19 @@ namespace SimulationSystem.V02.Editor
                 "I-Button Parent",
                 "Parent Transform that holds all instantiated I-button GameObjects.",
                 iButtonParent, true);
+            grabPrefab = ObjFieldTooltip<GameObject>(
+                "Grab Prefab",
+                "Prefab instantiated for each step whose Part Object is marked Grabbable " +
+                "(e.g. Grab_Interaction_Familiarization). The Part Object's mesh is duplicated under it.",
+                grabPrefab, false);
+            grabParent = ObjFieldTooltip<Transform>(
+                "Grab Parent",
+                "Parent Transform for generated Grab GameObjects.",
+                grabParent, true);
+            panelOffset = EditorGUILayout.Vector3Field(
+                new GUIContent("UI Panel Offset",
+                    "Each step's UI panel is placed at its Part Object's world position plus this offset."),
+                panelOffset);
             GUILayout.Space(10);
 
             // ── TSV ───────────────────────────────────────────────────────────
@@ -552,6 +592,39 @@ namespace SimulationSystem.V02.Editor
                     EditorGUILayout.HelpBox(
                         $"✔  {step.partReference.name}", MessageType.None);
 
+                using (new EditorGUI.DisabledGroupScope(step.partReference == null))
+                {
+                    step.makeGrabbable = EditorGUILayout.Toggle(
+                        new GUIContent("Grabbable",
+                            "Build a GrabInteraction from the Part Object so the player can pick it up " +
+                            "during this step. Uses the Grab Prefab from Window 1. Grabbing is optional " +
+                            "— the step still advances when its audio ends."),
+                        step.makeGrabbable);
+                }
+
+                if (step.makeGrabbable && step.partReference != null && _wizard.grabPrefab == null)
+                    EditorGUILayout.HelpBox(
+                        "No Grab Prefab assigned in Window 1 — a bare GrabInteraction GO will be created.",
+                        MessageType.Warning);
+
+                GUILayout.Space(6);
+
+                // ── Confirm UI ────────────────────────────────────────────────
+                DrawSectionLabel("Confirm UI");
+                using (new EditorGUI.DisabledGroupScope(_wizard.confirmUIPrefab == null))
+                {
+                    step.addConfirm = EditorGUILayout.Toggle(
+                        new GUIContent("Require Confirm",
+                            "Add the Confirm UI Prefab as a static UI interaction. After the prompt audio, " +
+                            "the confirm panel appears and the step waits for the button. " +
+                            "Untick to auto-advance when the audio ends."),
+                        step.addConfirm);
+                }
+                if (_wizard.confirmUIPrefab == null)
+                    EditorGUILayout.HelpBox(
+                        "No Confirm UI Prefab assigned in Window 1 — this step auto-advances after audio.",
+                        MessageType.None);
+
                 GUILayout.Space(6);
 
                 // ── Localised Text ────────────────────────────────────────────
@@ -631,9 +704,34 @@ namespace SimulationSystem.V02.Editor
             // ── Build states list fresh ───────────────────────────────────────
             var newStates = new List<GameObject>();
 
+            // ── Parked Free Roam state at index 0 ─────────────────────────────
+            // SimulationManager always starts at states[0]. This state never completes
+            // (IdleInteraction waiting for manual advance), so Free Roam sits here with the
+            // I-buttons shown until one is clicked. Guided mode skips straight past it.
+            // Every station/part index below is +1 because of this state.
+            {
+                var parkedGO = new GameObject("0_FreeRoam_Parked");
+                Undo.RegisterCreatedObjectUndo(parkedGO, "Create Parked State GO");
+                parkedGO.transform.SetParent(parent, false);
+
+                var parkedState = parkedGO.AddComponent<SimulationState>();
+                parkedState.MoveToNextStepAfterAudio = false;
+
+                var idle = parkedGO.AddComponent<IdleInteraction>();
+                idle.waitForManualAdvance = true;
+                parkedState.listOfInteractions.Add(idle);
+
+                EditorUtility.SetDirty(parkedState);
+                parkedGO.SetActive(false);
+                newStates.Add(parkedGO);
+            }
+
             // ── Track StationGroups as we generate — keyed by stationId ──────
             // Populated during the loop, then written to PartsIdentificationManager after.
             var stationGroupMap = new Dictionary<string, StationGroup>();
+
+            // ── One GrabInteraction per Part Object, even if several steps share it ──
+            var grabBuilt = new Dictionary<GameObject, Interactions>();
 
             for (int i = 0; i < _steps.Count; i++)
             {
@@ -693,20 +791,55 @@ namespace SimulationSystem.V02.Editor
                 partData.stepType = step.stepType;
                 partData.stationId = step.stationId;
 
+                // Where the UI panel and I-button go. Captured before the grab build,
+                // which duplicates the part and disables the original.
+                Vector3? anchorPos = step.partReference != null
+                    ? step.partReference.transform.position
+                    : (Vector3?)null;
+
                 if (step.partReference != null)
                 {
-                    partData.highlightTarget = step.partReference;
+                    GameObject highlightGO = step.partReference;
+
+                    // ── Grab ──────────────────────────────────────────────────
+                    if (step.makeGrabbable)
+                    {
+                        var grabData = new SimToolGrabData { combinedSource = step.partReference };
+                        var grab = SimulationStepConfigWindow.BuildGrabInteraction(
+                            grabData, $"{stepNo}_Grab_{safeStepName}",
+                            _wizard.grabParent, _wizard.grabPrefab, grabBuilt);
+
+                        if (grab != null)
+                        {
+                            partData.grabInteraction = grab;
+                            // The original mesh is now disabled — highlight the grab copy instead.
+                            highlightGO = grab.gameObject;
+                        }
+                        else
+                            warnings.Add($"Step {stepNo} '{step.stepName}': Grab could not be built.");
+                    }
+                    // A later step can reference a part an earlier step already turned into a grab.
+                    else if (grabBuilt.TryGetValue(step.partReference, out Interactions prior) && prior != null)
+                    {
+                        highlightGO = prior.gameObject;
+                    }
+
+                    partData.highlightTarget = highlightGO;
 
                     // Add GrabHighlightController to the highlight target if not already present
-                    if (step.partReference.GetComponent<GrabHighlightController>() == null)
+                    // (GrabInteraction also looks it up on its own GO in Awake).
+                    if (highlightGO.GetComponent<GrabHighlightController>() == null)
                     {
-                        step.partReference.AddComponent<GrabHighlightController>();
-                        EditorUtility.SetDirty(step.partReference);
-                        Debug.Log($"[Parts ID Wizard] Added GrabHighlightController to '{step.partReference.name}'");
+                        highlightGO.AddComponent<GrabHighlightController>();
+                        EditorUtility.SetDirty(highlightGO);
+                        Debug.Log($"[Parts ID Wizard] Added GrabHighlightController to '{highlightGO.name}'");
                     }
                 }
                 else
                     warnings.Add($"Step {stepNo} '{step.stepName}' has no Part Object assigned.");
+
+                string descriptionText = step.languageTexts.Count > 0
+                    ? step.languageTexts[0].Trim() : string.Empty;
 
                 // ── UI Panel GO ───────────────────────────────────────────────
                 Transform uiHolder = _wizard.uiParent;
@@ -719,6 +852,10 @@ namespace SimulationSystem.V02.Editor
                     Undo.RegisterCreatedObjectUndo(panelGO, "Create UI Panel GO");
                     panelGO.name = $"Panel_{stepNo}_{safeStepName}";
                     panelGO.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+
+                    // Place the panel at its Part Object so it appears on the object itself
+                    if (anchorPos.HasValue)
+                        panelGO.transform.position = anchorPos.Value + _wizard.panelOffset;
 
                     // FamiliarizationUIPanel must already be on the prefab root
                     // with nameLabel and descriptionLabel wired.
@@ -734,22 +871,21 @@ namespace SimulationSystem.V02.Editor
 
                     partData.uiPanel = uiPanel;
 
-                    // ── Assign TMP text at edit time ──────────────────────────
-                    // nameLabel  = step name (title)
-                    // descriptionLabel = primary language text (description)
-                    string descriptionText = step.languageTexts.Count > 0
-                        ? step.languageTexts[0].Trim() : string.Empty;
+                    // nameLabel = step name (title), descriptionLabel = primary language text
+                    ApplyPanelLabels(uiPanel, step.stepName, descriptionText);
 
-                    if (uiPanel.nameLabel != null)
-                    {
-                        uiPanel.nameLabel.Text = step.stepName;
-                        EditorUtility.SetDirty(uiPanel.nameLabel);
-                    }
-                    if (uiPanel.descriptionLabel != null)
-                    {
-                        uiPanel.descriptionLabel.Text = descriptionText;
-                        EditorUtility.SetDirty(uiPanel.descriptionLabel);
-                    }
+                    // ── Static UI Prompt ──────────────────────────────────────
+                    // AssistantManager pops this panel in/out with the prompt audio and
+                    // writes the prompt into its description label.
+                    state.useStaticUIForPrompt = true;
+                    state.promptStaticUIPanel = panelGO;
+                    state.promptStaticUIText = uiPanel.descriptionLabelTMP;
+                    state.promptStaticUITextUni = uiPanel.descriptionLabel;
+
+                    if (!TextCompat.HasTarget(uiPanel.descriptionLabel, uiPanel.descriptionLabelTMP))
+                        warnings.Add($"Step {stepNo} '{step.stepName}': UI Panel Prefab's FamiliarizationUIPanel " +
+                                     "has no Description Label (UniText) or Description Label TMP assigned — " +
+                                     "Static UI text is empty, so AssistantManager will fall back to the bot panel.");
 
                     EditorUtility.SetDirty(panelGO);
                 }
@@ -760,6 +896,51 @@ namespace SimulationSystem.V02.Editor
                     if (uiPanelPrefab == null)
                         warnings.Add($"Step {stepNo} '{step.stepName}': No UI Panel Prefab assigned — panel not created.");
                 }
+
+                // ── Confirm UI → static UI interaction ────────────────────────
+                GameObject confirmPrefab = _wizard.confirmUIPrefab;
+                if (step.addConfirm && confirmPrefab != null)
+                {
+                    var confirmGO = uiHolder != null
+                        ? (GameObject)PrefabUtility.InstantiatePrefab(confirmPrefab, uiHolder)
+                        : (GameObject)PrefabUtility.InstantiatePrefab(confirmPrefab);
+                    Undo.RegisterCreatedObjectUndo(confirmGO, "Create Confirm UI GO");
+                    confirmGO.name = $"Confirm_{stepNo}_{safeStepName}";
+                    confirmGO.transform.SetLocalPositionAndRotation(Vector3.zero, Quaternion.identity);
+                    if (anchorPos.HasValue)
+                        confirmGO.transform.position = anchorPos.Value + _wizard.panelOffset;
+
+                    var confirmPanel = confirmGO.GetComponent<FamiliarizationUIPanel>();
+                    if (confirmPanel != null)
+                        ApplyPanelLabels(confirmPanel, step.stepName, descriptionText);
+
+                    var uiInter = confirmGO.GetComponent<UIInteraction>();
+                    if (uiInter != null)
+                    {
+                        // Static UI — panel, button and text are prefab-wired; only content is set.
+                        var interSO = new SerializedObject(uiInter);
+                        interSO.FindProperty("content").stringValue = descriptionText;
+                        interSO.ApplyModifiedPropertiesWithoutUndo();
+                        EditorUtility.SetDirty(uiInter);
+
+                        // UIInteraction disables the button collider in Awake and only re-enables
+                        // it through a PanelButtonController on uiPanel after the fade-in.
+                        GameObject interPanel = uiInter.uiPanel != null ? uiInter.uiPanel : confirmGO;
+                        if (interPanel.GetComponent<SimulationSystem.V02.Assistant.PanelButtonController>() == null)
+                            Undo.AddComponent<SimulationSystem.V02.Assistant.PanelButtonController>(interPanel);
+
+                        state.listOfInteractions.Add(uiInter);
+                        // Interaction-driven step: wait for the confirm click instead of the audio.
+                        state.MoveToNextStepAfterAudio = false;
+                    }
+                    else
+                        warnings.Add($"Step {stepNo} '{step.stepName}': Confirm UI Prefab has no " +
+                                     "UIInteraction on its root — interaction not added.");
+
+                    EditorUtility.SetDirty(confirmGO);
+                }
+
+                EditorUtility.SetDirty(state);
 
                 // ── StationGroup tracking + I-button (Station steps only) ─────
                 if (step.stepType == PartStepType.Station)
@@ -786,9 +967,7 @@ namespace SimulationSystem.V02.Editor
                     if (iButtonPrefab != null && iButtonParent != null)
                     {
                         // Position at partReference world position; fall back to origin
-                        Vector3 spawnPos = step.partReference != null
-                            ? step.partReference.transform.position
-                            : Vector3.zero;
+                        Vector3 spawnPos = anchorPos ?? Vector3.zero;
 
                         var iButtonGO = (GameObject)PrefabUtility.InstantiatePrefab(
                             iButtonPrefab, iButtonParent);
@@ -861,6 +1040,7 @@ namespace SimulationSystem.V02.Editor
             if (pim != null)
             {
                 var pimSO = new SerializedObject(pim);
+                pimSO.FindProperty("freeRoamStateIndex").intValue = 0; // the parked state above
                 var groupListProp = pimSO.FindProperty("stationGroups");
                 if (groupListProp != null)
                 {
@@ -965,6 +1145,21 @@ namespace SimulationSystem.V02.Editor
             Debug.Log($"[Parts ID Wizard] ✔ Generated {newStates.Count} state(s).{warnSuffix}");
 
             Repaint();
+        }
+
+        // ── Panel labels (edit time, via TextCompat) ──────────────────────────
+
+        private static void ApplyPanelLabels(FamiliarizationUIPanel panel, string name, string description)
+        {
+            TextCompat.ResolveUniText(ref panel.nameLabel, panel.nameLabelTMP);
+            TextCompat.ResolveUniText(ref panel.descriptionLabel, panel.descriptionLabelTMP);
+            panel.SetLabels(name, description);
+
+            if (panel.nameLabel != null) EditorUtility.SetDirty(panel.nameLabel);
+            if (panel.nameLabelTMP != null) EditorUtility.SetDirty(panel.nameLabelTMP);
+            if (panel.descriptionLabel != null) EditorUtility.SetDirty(panel.descriptionLabel);
+            if (panel.descriptionLabelTMP != null) EditorUtility.SetDirty(panel.descriptionLabelTMP);
+            EditorUtility.SetDirty(panel);
         }
 
         // ── GUI helpers (Window 2) ────────────────────────────────────────────

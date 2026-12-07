@@ -18,6 +18,14 @@ public abstract class Interactions : MonoBehaviour
     protected bool IsSuspended;
     protected bool IsCompleted;
 
+    /// <summary>
+    /// True while the player is actively performing this interaction — gazing at the
+    /// object, holding the grab, and so on. Distinct from <c>canInteract</c>, which
+    /// only means "allowed to". Public so AssessmentManager can tell an interaction
+    /// the player has already engaged from one that has merely been made available.
+    /// </summary>
+    public bool IsEngaged => IsStarted || IsOngoing;
+
     protected Coroutine activeCoroutine;
 
     // FormerlySerializedAs keeps existing scene/prefab data that was saved when this was a
@@ -425,6 +433,25 @@ public abstract class Interactions : MonoBehaviour
         else
             RadialUI?.SetProgress(0f);  // just reset progress, keep it visible
     }
+
+    // ── Simulation pause hooks ───────────────────────────────────────────
+    // canInteract = false only blocks NEW input (trigger enters, pinches, gaze frames). An
+    // interaction the player is already mid-way through keeps its InteractionTimer coroutine
+    // running, so a gaze/detect/hold would quietly complete during a hint prompt. SimulationManager
+    // calls these around the canInteract flip so the timer actually halts.
+
+    /// <summary>
+    /// Called by SimulationManager.PauseSimulation BEFORE canInteract is cleared. Default: an
+    /// engaged interaction is suspended (subclasses stop their timer, honouring resetTimer), so
+    /// the player re-engages after the prompt. Override for interactions that must resume instead.
+    /// </summary>
+    public virtual void OnSimulationPaused()
+    {
+        if (IsEngaged) OnInteractionSuspend();
+    }
+
+    /// <summary>Called by SimulationManager.ResumeSimulation AFTER canInteract is restored.</summary>
+    public virtual void OnSimulationResumed() { }
 
     public void SetRadialUIVisible(bool visible)
     {

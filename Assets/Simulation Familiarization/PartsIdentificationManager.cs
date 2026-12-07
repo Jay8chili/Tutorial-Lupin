@@ -73,6 +73,7 @@ public class PartsIdentificationManager : MonoBehaviour
     private int _activeGroupEndIdx = -1;
     private GameObject _activeHighlight;
     private FamiliarizationUIPanel _activePanel;
+    private GrabInteraction _activeGrab;
     private SimulationState _lastKnownState;
 
     // ── Lifecycle ─────────────────────────────────────────────────────────
@@ -142,6 +143,8 @@ public class PartsIdentificationManager : MonoBehaviour
 
     private void OnStateChanged(SimulationState previous, SimulationState next)
     {
+        DeactivateGrab();
+
         if (_activeHighlight != null)
         {
             OnPartBecameInactive?.Invoke(_activeHighlight);
@@ -168,6 +171,10 @@ public class PartsIdentificationManager : MonoBehaviour
 
         if (currentIndex == freeRoamStateIndex)
         {
+            // Parked state has no prompt text — keep the empty bot panel from flashing up.
+            if (botPromptPanel != null)
+                botPromptPanel.transform.localScale = Vector3.zero;
+
             _activeGroup = null;
             _activeGroupEndIdx = -1;
             SetAllIButtonsVisible(true);
@@ -175,10 +182,10 @@ public class PartsIdentificationManager : MonoBehaviour
             return;
         }
 
-        if (_activeGroup != null)
-        {
-            ShowUIAndHighlight(next);
-        }
+        // Any familiarization step that becomes active gets its UI, highlight and grab —
+        // whether it was entered from an I-button or the sequence simply advanced into it.
+        // States without PartStepData (e.g. the parked state) are ignored inside.
+        ShowUIAndHighlight(next);
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -197,8 +204,18 @@ public class PartsIdentificationManager : MonoBehaviour
         // ── Show familiarization UI panel ─────────────────────────────────
         if (partData.uiPanel != null)
         {
-            partData.uiPanel.Show(partData.displayName, state.promptText);
-            _activePanel = partData.uiPanel;
+            // When the panel is this state's static prompt UI, AssistantManager pops it
+            // in/out with the prompt audio — only fill its content here.
+            bool assistantDriven = state.useStaticUIForPrompt &&
+                                   state.promptStaticUIPanel == partData.uiPanel.gameObject;
+
+            if (assistantDriven)
+                partData.uiPanel.ApplyContent(partData.displayName, state.promptText);
+            else
+            {
+                partData.uiPanel.Show(partData.displayName, state.promptText);
+                _activePanel = partData.uiPanel;
+            }
         }
 
         // ── Kill bot prompt panel scale ───────────────────────────────────
@@ -217,6 +234,25 @@ public class PartsIdentificationManager : MonoBehaviour
             var highlight = _activeHighlight.GetComponent<GrabHighlightController>();
             if (highlight != null) highlight.ShowHighlight();
         }
+
+        // ── Optional grab ─────────────────────────────────────────────────
+        // Driven here rather than through SimulationState.listOfInteractions so
+        // grabbing is allowed but never required — the step still advances on audio.
+        if (partData.grabInteraction != null)
+        {
+            _activeGrab = partData.grabInteraction;
+            _activeGrab.ResetInteraction();
+            _activeGrab.CaptureStepState();
+            _activeGrab.StartInteraction();
+        }
+    }
+
+    private void DeactivateGrab()
+    {
+        if (_activeGrab == null) return;
+        _activeGrab.StopInteraction();   // disables grab collider, releases if held
+        _activeGrab.RestoreStepState();  // put the part back where it was
+        _activeGrab = null;
     }
 
 
@@ -316,12 +352,14 @@ public class PartsIdentificationManager : MonoBehaviour
             SetAllIButtonsVisible(true);
             Debug.Log("[PartsIdentificationManager] Free Roam started — I-buttons shown.");
         }
-        else if (simulationManager.simulationMode == SimulationMode.Guided)
+        else
         {
-            // Guided — skip the parked idle state and jump straight to first real state
-            SetSkipButtonVisible(true);
+            // Guided / Assessment — skip the parked idle state (it never completes on its
+            // own) and jump straight to the first real state.
+            if (simulationManager.simulationMode == SimulationMode.Guided)
+                SetSkipButtonVisible(true);
             simulationManager.MoveToState(freeRoamStateIndex + 1);
-            Debug.Log("[PartsIdentificationManager] Guided started — skipping parked state.");
+            Debug.Log($"[PartsIdentificationManager] {simulationManager.simulationMode} started — skipping parked state.");
         }
     }
 
@@ -331,6 +369,7 @@ public class PartsIdentificationManager : MonoBehaviour
         SetAllIButtonsVisible(false);
         SetSkipButtonVisible(false);
         HideActivePanel();
+        DeactivateGrab();
 
         if (_activeHighlight != null)
         {
@@ -389,8 +428,9 @@ public class PartsIdentificationManager : MonoBehaviour
         if (simulationManager.currentState != null)
             simulationManager.currentState.StopAllCoroutines();
 
-        // Hide active UI panel and highlight
+        // Hide active UI panel, highlight and grab
         HideActivePanel();
+        DeactivateGrab();
         if (_activeHighlight != null)
         {
             var highlight = _activeHighlight.GetComponent<GrabHighlightController>();

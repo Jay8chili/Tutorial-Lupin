@@ -39,7 +39,7 @@ public class NewAPICollections
 
     public string PinLogin(string pin) => $"{_baseURL}api/hintvr/device/pin-login?pin={pin}";
 
-    public string GetModules(string user) => $"{_baseURL}api/hintvr/device/getmodules?user_id={user}";
+    public string GetModules(string user) => $"{_baseURL}api/hintvr/device/getmodules?user_id={user}&include_cooldown=1";
 
     public string GetSimulations(string module, string langCode) => $"{_baseURL}api/hintvr/device/getsimulations?module_id={module}&lang_code={langCode}";
 

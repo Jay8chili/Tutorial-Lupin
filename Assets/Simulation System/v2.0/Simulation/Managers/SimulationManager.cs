@@ -1,10 +1,13 @@
 using SimulationSystem.V02.Simulation.Managers;
 using SimulationSystem.V02.StateInteractions;
+using System;
+using System.CodeDom.Compiler;
 using System.Collections;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.UI;
 
 public class SimulationManager : MonoBehaviour
 {
@@ -20,6 +23,12 @@ public class SimulationManager : MonoBehaviour
 
     public GameObject setModeUI;
     public GameObject simulationCompletedPanel;
+
+    [Tooltip("Button on the Simulation Complete panel that returns to the platform home scene. " +
+             "Leave empty to auto-find the first CustomButton (or UI Button) under that panel. " +
+             "Only needed if the panel has more than one button and the wrong one gets picked.")]
+    public GameObject returnToHomeButton;
+
     [HideInInspector] public SimulationMode simulationMode { get; private set; }
 
     [Header("Grab Settings")]
@@ -58,8 +67,12 @@ public class SimulationManager : MonoBehaviour
 
     private Dictionary<Interactions, bool> _pausedInteractFlags = new Dictionary<Interactions, bool>();
 
+
     private void Awake()
     {
+        setModeUI.SetActive(false);
+
+
 
         if (Instance != null)
         {
@@ -71,6 +84,8 @@ public class SimulationManager : MonoBehaviour
 
         Instance = this;
     }
+
+
 
     private void Start()
     {
@@ -97,30 +112,181 @@ public class SimulationManager : MonoBehaviour
             injector.CaptureAndInject();
         }
 
-        switch (startupOverride)
+        // Wait for the injector only when it is actually running. The injector is only
+        // created above for a non-default language; in the default language nothing would
+        // ever raise AllStatesLanguagesAssigned, so subscribing there left the mode panel /
+        // intro / start waiting forever. (LocalizationManager.Instance is never null - its
+        // getter creates one - so it was not a usable condition.)
+        bool waitForLanguage = !ByPassSimulationApiLogs && !LocalizationManager.Instance.IsDefaultLanguage;
+
+        Action onLanguageReady = startupOverride switch
         {
-            case StartupOverride.SkipAll:
-                StartSimulation();
-                break;
+            StartupOverride.SkipAll => StartSimulationAfterLanguageIsInected,
+            StartupOverride.SkipIntro => ShowSetMode,
+            _ => ShowIntro,
+        };
 
-            case StartupOverride.SkipIntro:
-                if (setModeUI != null)
-                {
-                    setModeUI.SetActive(true);
-                }
-                else
-                {
-                    SetMode(0);  
-                }
-                break;
+        if (!waitForLanguage)
+        {
+            onLanguageReady();
+            return;
+        }
 
-            case StartupOverride.None:
-            default:
-                StartCoroutine(IntroRoutine());
-                break;
+        SimulationLocalizationInjector.AllStatesLanguagesAssigned += onLanguageReady;
+
+        // Safety net: if the event never arrives (pack still downloading past the
+        // deadline, an exception the injector could not contain, anything else), show
+        // the panel anyway in the authored language rather than nothing. The handlers
+        // are one-shot, so if the event does arrive first this is a harmless no-op.
+        StartCoroutine(LanguageReadyFallback(onLanguageReady, 10f));
+        if(setModeUI == null)
+        {
+            SetMode(0);
         }
     }
 
+    private IEnumerator LanguageReadyFallback(Action onLanguageReady, float seconds)
+    {
+        yield return new WaitForSecondsRealtime(seconds);
+
+        if (_languageHandled) yield break;
+
+        Debug.LogWarning($"[SimulationManager] Language pack not ready after {seconds:0}s - continuing with authored content.");
+        onLanguageReady();
+    }
+
+    // Set by whichever of the three handlers runs first; guards the fallback above.
+    private bool _languageHandled;
+
+    private void OnDestroy()
+    {
+        // AllStatesLanguagesAssigned is STATIC, so it outlives this scene. Without this,
+        // every return-home-and-relaunch left the previous (destroyed) manager's handler
+        // on it: the next launch fired that dead handler first, which threw on its
+        // destroyed setModeUI and could stop the live handler from ever running.
+        UnsubscribeLanguageHandlers();
+    }
+
+    private void UnsubscribeLanguageHandlers()
+    {
+        _languageHandled = true;
+        SimulationLocalizationInjector.AllStatesLanguagesAssigned -= StartSimulationAfterLanguageIsInected;
+        SimulationLocalizationInjector.AllStatesLanguagesAssigned -= ShowSetMode;
+        SimulationLocalizationInjector.AllStatesLanguagesAssigned -= ShowIntro;
+    }
+
+    /// <summary>
+    /// For Guided Assessment Panel
+    /// </summary>
+    /// <returns></returns>
+
+    private void ShowSetMode()
+    {
+        UnsubscribeLanguageHandlers();   // one-shot
+        setModeUI.SetActive(true);
+    }
+
+    // ─────────────────────────────────────────────
+    // MODE BUTTON LOCK
+    // ─────────────────────────────────────────────
+    // The mode buttons are CustomButtons inside the bundle's mode panel; they only react
+    // through their trigger Collider. For the first few seconds after the panel appears
+    // every button is locked (collider off) and dimmed (CanvasGroup alpha), so a hand
+    // already near the panel can't pick a mode by accident. After that every button is
+    // usable - cooldown is NOT applied here on purpose: pressing a mode that is in
+    // cooldown lets the server refuse it (429) and SessionManager shows the cooldown
+    // panel with the reason and unlock time. Runs from the platform's code, so it works
+    // for already-built bundles without a rebuild.
+
+    [Tooltip("Seconds the mode buttons stay locked after the mode panel appears.")]
+    [SerializeField] private float modeButtonsLockSeconds = 2f;
+
+    [Tooltip("Alpha the mode buttons are dimmed to while locked.")]
+    [Range(0f, 1f)]
+    [SerializeField] private float modeButtonsLockedAlpha = 0.4f;
+
+    private bool _modeUIWasActive;
+    private float _modeIntroLockUntil;      // realtime; every button locked before this
+    private bool _modeIntroLockApplied;
+    private readonly List<CustomButton> _modeButtons = new List<CustomButton>();
+    private readonly Dictionary<CanvasGroup, float> _authoredModeAlpha = new Dictionary<CanvasGroup, float>();
+
+    private void LateUpdate()
+    {
+        // Watch the panel rather than hooking each caller: it is shown by ShowSetMode,
+        // by SessionManager after a failed/refused session start, and possibly by
+        // Inspector events inside a bundle.
+        bool active = setModeUI != null && setModeUI.activeInHierarchy;
+
+        if (active && !_modeUIWasActive)    // panel just appeared: lock everything
+        {
+            CacheModeButtons();
+            _modeIntroLockUntil = Time.realtimeSinceStartup + modeButtonsLockSeconds;
+            SetAllModeButtonsUsable(false);
+            _modeIntroLockApplied = true;
+        }
+
+        // Realtime, so a paused timescale cannot leave the buttons locked forever.
+        if (active && _modeIntroLockApplied && Time.realtimeSinceStartup >= _modeIntroLockUntil)
+        {
+            SetAllModeButtonsUsable(true);
+            _modeIntroLockApplied = false;
+        }
+
+        // Panel hidden mid-lock: put the bundle's buttons back exactly as authored.
+        if (!active && _modeUIWasActive && _modeIntroLockApplied)
+        {
+            SetAllModeButtonsUsable(true);
+            _modeIntroLockApplied = false;
+        }
+
+        _modeUIWasActive = active;
+    }
+
+    private void CacheModeButtons()
+    {
+        _modeButtons.Clear();
+
+        foreach (var b in setModeUI.GetComponentsInChildren<CustomButton>(true))
+        {
+            if (b == null) continue;
+            _modeButtons.Add(b);
+
+            var group = b.GetComponent<CanvasGroup>();
+            if (group == null) group = b.gameObject.AddComponent<CanvasGroup>();
+
+            // First sighting only, so a re-shown panel never records our own dimmed alpha as "authored".
+            if (!_authoredModeAlpha.ContainsKey(group)) _authoredModeAlpha[group] = group.alpha;
+        }
+    }
+
+    private void SetAllModeButtonsUsable(bool usable)
+    {
+        foreach (var b in _modeButtons)
+            if (b != null) SetModeButtonUsable(b, usable);
+    }
+
+    private void SetModeButtonUsable(CustomButton button, bool usable)
+    {
+        var col = button.GetComponent<Collider>();
+        if (col != null && col.enabled != usable) col.enabled = usable;
+
+        var group = button.GetComponent<CanvasGroup>();
+        if (group != null && _authoredModeAlpha.TryGetValue(group, out float authored))
+            group.alpha = usable ? authored : modeButtonsLockedAlpha;
+    }
+
+    private void ShowIntro()
+    {
+        UnsubscribeLanguageHandlers();
+        StartCoroutine(IntroRoutine());
+    }
+
+    private void StartSimulationAfterLanguageIsInected()
+    {
+        UnsubscribeLanguageHandlers();
+        StartSimulation();
+    }
     // ─────────────────────────────────────────────
     // INTRO
     // ─────────────────────────────────────────────
@@ -152,7 +318,64 @@ public class SimulationManager : MonoBehaviour
     // ─────────────────────────────────────────────
     // PAUSE / RESUME / PLAY
     // ─────────────────────────────────────────────
+    [ContextMenu("SelectAssessmentMode")]
+    public void SelectAssessment()
+    {
+        SetMode(1);
+    }
 
+
+    [ContextMenu("AutoCompleteInteraction")]
+    public void AutoCompleteInteraction()
+    {
+
+
+
+        Debug.Log($"[SimulationManager] Auto-complete interaction '{currentState.currentInteraction.name}' in state '{currentState.name}'.");
+        currentState.currentInteraction.OnInteractionCompletedEvent?.Invoke();
+
+
+    }
+
+    public IEnumerator PlayAllSteps()
+    {
+        int indexxx= 0; 
+        while (true) { 
+        
+
+            indexxx++;
+            yield return new WaitForSeconds(1f);
+            if (indexxx == states.Count - 1)
+            {
+                break;
+            }
+            AutoCompleteStep();
+        }
+    }
+
+    [ContextMenu("AutoCompleteAllSteps")]
+    public void AutoCompleteAllSteps()
+    {
+        StartCoroutine(nameof(PlayAllSteps));
+    }
+
+    [ContextMenu("AutoCompleteStep")]
+    public void AutoCompleteStep()
+    {
+        currentState.CompleteState();
+
+    }
+    [ContextMenu("TakeHint")]
+    public void TakeHint()
+    {
+        AssessmentManager.Instance.OnHintClicked();
+    }
+
+    [ContextMenu("CheckCurrentScoreStatus")]
+    public void CheckCurrentScoreStatus()
+    {
+
+    }
     /// <summary>
     /// Pause the entire simulation. All interactions in the current state
     /// have canInteract set to false. Flags are snapshot so ResumeSimulation
@@ -171,11 +394,35 @@ public class SimulationManager : MonoBehaviour
             {
                 if (interaction == null) continue;
                 _pausedInteractFlags[interaction] = interaction.canInteract;
+
+                // Halt an in-flight timer BEFORE clearing canInteract - the flag only blocks
+                // new input, so an ongoing gaze/detect/hold/idle would otherwise keep counting
+                // and complete mid-hint. Must come first: Gaze's suspend is gated on canInteract.
+                interaction.OnSimulationPaused();
                 interaction.canInteract = false;
+
+                // A detect step's grabbable is NOT in listOfInteractions -
+                // DetectInteraction arms it from ObjectsToBeDetectedList - so the
+                // loop above left its grab collider live through the pause, and
+                // the player could pick the object back up mid-hint. Pause those
+                // grabs too, snapshotted the same way so Resume restores them.
+                if (interaction is DetectInteraction detect && detect.ObjectsToBeDetectedList != null)
+                {
+                    foreach (var obj in detect.ObjectsToBeDetectedList)
+                    {
+                        var grab = obj != null ? obj.GetComponent<GrabInteraction>() : null;
+                        if (grab == null || _pausedInteractFlags.ContainsKey(grab)) continue;
+
+                        _pausedInteractFlags[grab] = grab.canInteract;
+                        grab.canInteract = false;
+                    }
+                }
             }
         }
 
         SimulationPaused?.Invoke();
+
+
     }
 
     /// <summary>
@@ -187,14 +434,13 @@ public class SimulationManager : MonoBehaviour
         if (!_isPaused) return;
         _isPaused = false;
 
-        if (currentState != null)
+        // Restore from the snapshot itself, not from listOfInteractions: the snapshot
+        // also holds detect-object grabs that are not in the list (see Pause).
+        foreach (var kvp in _pausedInteractFlags)
         {
-            foreach (var interaction in currentState.listOfInteractions)
-            {
-                if (interaction == null) continue;
-                if (_pausedInteractFlags.TryGetValue(interaction, out bool wasActive))
-                    interaction.canInteract = wasActive;
-            }
+            if (kvp.Key == null) continue;
+            kvp.Key.canInteract = kvp.Value;
+            kvp.Key.OnSimulationResumed();   // e.g. Idle un-freezes its timer
         }
 
         _pausedInteractFlags.Clear();
@@ -343,6 +589,12 @@ public class SimulationManager : MonoBehaviour
 
             SimulationEnd?.Invoke();
             simulationCompletedPanel.SetActive(true);
+
+            // Wired here rather than in the Inspector: the panel lives inside the
+            // AssetBundle scene, so nothing in the platform project can reference its
+            // button at author time. Done on show (not in Start) so it also covers a
+            // panel that gets swapped or re-instantiated during the run.
+            WireReturnToHomeButton();
         }
         if (index < 0 || index >= states.Count)
         {
@@ -368,6 +620,72 @@ public class SimulationManager : MonoBehaviour
                 SessionManager.Instance.ResetElapsedTime();
             }
         }
+    }
+
+    // ─────────────────────────────────────────────
+    // RETURN TO HOME
+    // ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Leaves the simulation and loads the platform's home scene. Public so it can
+    /// also be driven from an Inspector UnityEvent or any other script, not just the
+    /// Simulation Complete panel's button.
+    /// </summary>
+    public void ReturnToHome()
+    {
+        // PlatformGameManager is DontDestroyOnLoad and owns the home-scene load, so it
+        // is still alive here even though this scene came from an AssetBundle. It is
+        // absent when a bundle scene is play-tested directly in the authoring project,
+        // hence the guard.
+        if (PlatformGameManager.Instance != null)
+        {
+            PlatformGameManager.Instance.TriggerOnReturn();
+            return;
+        }
+
+        Debug.LogWarning("[SimulationManager] No PlatformGameManager - can't return home. " +
+                         "Expected when play-testing a bundle scene outside the platform app.");
+    }
+
+    /// <summary>
+    /// Hooks the Simulation Complete panel's button up to <see cref="ReturnToHome"/>.
+    /// Handles either button type: CustomButton (the VR touch/hold button used through
+    /// most of the simulation UI) or a plain UnityEngine.UI.Button.
+    /// </summary>
+    private void WireReturnToHomeButton()
+    {
+        GameObject root = returnToHomeButton != null ? returnToHomeButton : simulationCompletedPanel;
+        if (root == null) return;
+
+        // includeInactive: the panel was only just enabled, and child buttons are
+        // often authored disabled until shown.
+        CustomButton custom = returnToHomeButton != null
+            ? returnToHomeButton.GetComponent<CustomButton>()
+            : root.GetComponentInChildren<CustomButton>(true);
+
+        if (custom != null)
+        {
+            // Remove first: MoveToState can reach the completion branch more than once
+            // across a restart, and AddListener does not de-duplicate - without this the
+            // handler would stack up and fire repeatedly.
+            custom.OnButtonClicked.RemoveListener(ReturnToHome);
+            custom.OnButtonClicked.AddListener(ReturnToHome);
+            return;
+        }
+
+        Button uiButton = returnToHomeButton != null
+            ? returnToHomeButton.GetComponent<Button>()
+            : root.GetComponentInChildren<Button>(true);
+
+        if (uiButton != null)
+        {
+            uiButton.onClick.RemoveListener(ReturnToHome);
+            uiButton.onClick.AddListener(ReturnToHome);
+            return;
+        }
+
+        Debug.LogWarning($"[SimulationManager] No CustomButton or Button found under '{root.name}' " +
+                         "- the Simulation Complete panel has no way back to home.");
     }
 
     private void StopCurrent()
@@ -407,10 +725,9 @@ public class SimulationManager : MonoBehaviour
             SetSimulationType(SimulationMode.Assessment);
         else if (value == 2)
             SetSimulationType(SimulationMode.FreeRoam); ;
-        if (setModeUI != null)
-        {
-            setModeUI.SetActive(false);
-        }
+
+        setModeUI.SetActive(false);
+
         string mode;
         foreach (var states in states)
         {
@@ -503,11 +820,8 @@ public class SimulationManager : MonoBehaviour
     private async void StartSession()
     {
         await Task.Delay(2000);
+        setModeUI.SetActive(false);
 
-        if (setModeUI != null)
-        {
-            setModeUI.SetActive(false);
-        }
 
         //ConfigureScenarioSteps();
 

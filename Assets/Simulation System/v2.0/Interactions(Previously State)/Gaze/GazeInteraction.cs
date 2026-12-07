@@ -20,13 +20,13 @@ namespace SimulationSystem.V02.StateInteractions
         [Header("Gaze Settings")]
 
         [Tooltip("Radius of the SphereCast used for gaze detection at distance. Smaller values require more precise gaze, larger values are more forgiving.")]
-        private readonly float sphereCastRadius = 0.1f;
+        private readonly float sphereCastRadius = 0.2f;
 
         [Tooltip("Maximum distance the SphereCast will travel forward from the camera. Objects beyond this distance will not be detected.")]
-        private readonly float sphereCastDistance = 50f;
+        private readonly float sphereCastDistance = 10f;
 
         [Tooltip("The radius around the object within which interaction is permitted. Moving outside this radius suspends the interaction and locks it until the user re-enters.")]
-        private readonly float proximityRadius = 50f;
+        private readonly float proximityRadius = 4f;
 
         [Header("Radial Progress UI")]
         public RadialInteractionUI radialUI;
@@ -111,6 +111,18 @@ namespace SimulationSystem.V02.StateInteractions
                 // early so it doesn't keep buzzing toward a completion that isn't happening.
                 HapticManager.StopOnGazingCurve();
             }
+        }
+
+        /// <summary>
+        /// Pause arrives before canInteract clears, so base's suspend still passes the
+        /// canInteract guard above and stops the timer. Drop the gaze latch too — otherwise
+        /// the raycast loop would keep calling OnInteractionUpdate after resume and never
+        /// restart the timer.
+        /// </summary>
+        public override void OnSimulationPaused()
+        {
+            base.OnSimulationPaused();
+            HasGazeStarted = false;
         }
 
         /// <summary>

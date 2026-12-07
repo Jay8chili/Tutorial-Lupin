@@ -46,13 +46,6 @@ public class ContentManager : MonoBehaviour
     [SerializeField] private GameObject progressCardPrefab;
     [SerializeField] private ProgressDataContainer overallDataContainer;
 
-   
-    private enum SimulationStatus {
-        Launch,
-        Download
-    }
-    private SimulationStatus downloadStatus;
-
     private NewAPICollections collections;
 
     private string modulefilter;
@@ -129,11 +122,19 @@ public class ContentManager : MonoBehaviour
         {
             Destroy(go.gameObject);
         }
-        string wrappedJson = "{\"modules\":" + res + "}";
-        ModuleList response =JsonUtility.FromJson<ModuleList>(wrappedJson);
-        if (response.modules.Count > 0)
+        string trimmed = res.Trim();
+        ModulesResponse parsed = trimmed.StartsWith("[")
+            ? new ModulesResponse { modules = JsonUtility.FromJson<ModuleList>("{\"modules\":" + trimmed + "}").modules }
+            : JsonUtility.FromJson<ModulesResponse>(trimmed);
+
+        if (parsed.cooldown != null) CooldownState.Store(parsed.cooldown);
+        var modules = parsed.modules ?? new List<Module>();
+        // ...then loop `modules` exactly as the existing foreach over response.modules does
+        //ModuleList response =JsonUtility.FromJson<ModuleList>(wrappedJson);
+        if (modules.Count > 0)
         {
-            foreach (Module module in response.modules)
+            Debug.Log("[Modules] : " + res);
+            foreach (Module module in modules)
             {
                 if (!string.IsNullOrEmpty(module.type) && module.type != modulefilter)
                 {
@@ -161,10 +162,25 @@ public class ContentManager : MonoBehaviour
         Debug.Log("Language Code " + LocalizationManager.Instance.CurrentLanguage);
         StartCoroutine(NewAPIManager.Instance.GetWebRequest(collections.GetSimulations(module, LocalizationManager.Instance.CurrentLanguage), false, (res) =>
         {
-            Debug.Log(res);
+            Debug.Log("[Simulation] : " +res);
             ProcessSimulations(res);
         },true, platform));
     }
+    /// <summary>
+    /// Downloads and extracts this simulation's language pack for the active
+    /// language, if it has one. Localization is strictly optional: no downloader
+    /// in the scene, no lang_asset_path, or a pack for a different language all
+    /// just mean the simulation runs in its authored language.
+    /// </summary>
+    private static void PrefetchLanguagePack(Simulation sim)
+    {
+        if (LocalizationDownloader.Instance == null) return;
+        if (string.IsNullOrEmpty(sim.lang_asset_path)) return;
+        if (!string.Equals(sim.lang_asset_code, LocalizationManager.Instance.CurrentLanguage, StringComparison.OrdinalIgnoreCase)) return;
+
+        LocalizationDownloader.Instance.DownloadSimulationLanguageAsset(sim.lang_asset_path, sim.bundle_code, sim.lang_asset_code);
+    }
+
     private void ProcessSimulations(string res)
     {
         DisableAlltheUI();
@@ -186,21 +202,36 @@ public class ContentManager : MonoBehaviour
                 {
                     mod.GetComponent<DataContainer>().UpdateButton(LocalizationManager.Instance.GetText("ContentManager_Launch"));
                     string path = Path.Combine(Application.persistentDataPath, sim.bundle_code);
-                    Debug.Log(path);
                     mod.GetComponent<DataContainer>().UpdateLocalPath(path);
-                    downloadStatus = SimulationStatus.Launch;
+
+                    // Pre-fetch the language pack NOW, while the user is still looking at
+                    // the list, so Launch never has to wait for it. Bundles being
+                    // downloaded fetch theirs alongside the bundle (see the download
+                    // branch below); this covers bundles that were already on disk - a
+                    // previous session, or the language changed since they were fetched.
+                    // The list itself is requested per language, so this re-runs on a
+                    // language switch. A cached, current pack returns instantly.
+                    PrefetchLanguagePack(sim);
                 }
                 else
                 {
                     mod.GetComponent<DataContainer>().UpdateButton(LocalizationManager.Instance.GetText("ContentManager_Download"));
-                    downloadStatus= SimulationStatus.Download;
                 }
 
-                mod.GetComponent<DataContainer>().SetDetails(sim.id, sim.sim_name, sim.description,
+                mod.GetComponent<DataContainer>().SetDetailsForSim(sim.id, sim.sim_name, sim.description, sim.attempts.guided_completed_count, sim.attempts.assessment_completed_count, sim.attempts.assessment_passed_count, sim.attempts.guided_required, sim.attempts.assessment_required, sim.attempts.is_completed,
                     sim.sim_icon, (data =>
                     {
-                        string state =data.GetButtonText();
-                        if (downloadStatus == SimulationStatus.Launch)
+                        // Per-card, read from this card's OWN state. This used to test a
+                        // single `downloadStatus` field shared by the whole ContentManager
+                        // and assigned inside the loop above, so every card ended up seeing
+                        // whatever the LAST simulation set - clicking a card that was never
+                        // downloaded could take the Launch path and call LoadAssetBundle("")
+                        // ("Unable to open archive file:"). The local path is set only when
+                        // the bundle actually exists on disk (above, or by
+                        // AssetBundleManager.DownloadAssetBundle's success callback).
+                        bool isDownloaded = !string.IsNullOrEmpty(data.GetLocalBundlePath());
+
+                        if (isDownloaded)
                         {
                             if (!ProgressBarManager.Instance.IsProgressBarAvailable())
                             {
@@ -215,7 +246,13 @@ public class ContentManager : MonoBehaviour
                                 // once the bundle's own scene is running (see SimulationManager.Start()) -
                                 // nothing here touches LocalizationManager, so the platform UI's own text
                                 // is never disturbed while still browsing.
-                                if (!string.IsNullOrEmpty(sim.lang_asset_path) &&
+                                //
+                                // Null-guarded because localization is strictly optional: no downloader
+                                // in the scene, no lang_asset_path, or a different active language all
+                                // just mean the simulation runs in its authored language. None of them
+                                // may block the bundle from launching.
+                                if (LocalizationDownloader.Instance != null &&
+                                    !string.IsNullOrEmpty(sim.lang_asset_path) &&
                                     string.Equals(sim.lang_asset_code, LocalizationManager.Instance.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
                                 {
                                     LocalizationDownloader.Instance.DownloadSimulationLanguageAsset(sim.lang_asset_path, sim.bundle_code, sim.lang_asset_code);
@@ -229,7 +266,7 @@ public class ContentManager : MonoBehaviour
                             }
                             
                         }
-                        else if(downloadStatus == SimulationStatus.Download)
+                        else
                         {
                             if (!ProgressBarManager.Instance.IsProgressBarAvailable())
                             {
@@ -241,13 +278,16 @@ public class ContentManager : MonoBehaviour
                                 // Pre-fetch this simulation's language asset alongside the bundle, if it
                                 // targets the currently active language. Download+extract only - it is
                                 // not loaded into LocalizationManager until Launch (see above).
-                                if (!string.IsNullOrEmpty(sim.lang_asset_path) &&
+                                // Null-guarded: localization is strictly optional. No downloader
+                                // in the scene, no lang_asset_path, or a different language all
+                                // just mean the simulation runs in its authored language - none
+                                // of them may block the bundle from launching.
+                                if (LocalizationDownloader.Instance != null &&
+                                    !string.IsNullOrEmpty(sim.lang_asset_path) &&
                                     string.Equals(sim.lang_asset_code, LocalizationManager.Instance.CurrentLanguage, StringComparison.OrdinalIgnoreCase))
                                 {
                                     LocalizationDownloader.Instance.DownloadSimulationLanguageAsset(sim.lang_asset_path, sim.bundle_code, sim.lang_asset_code);
                                 }
-
-                                downloadStatus = SimulationStatus.Launch;
                             }
                             else
                             {
@@ -347,7 +387,40 @@ public class Module
     public string type;
     public string course_img;
 }
+[Serializable]
+public class CooldownRule
+{
+    public bool is_locked;
+    public string unlock_at;          // ISO-8601 UTC, e.g. "2026-09-30T14:00:00.000Z"; null = unlocked
+    public int remaining_seconds;     // server's value at response time (fallback only)
+}
 
+[Serializable]
+public class CooldownInfo
+{
+    public string last_guided_completed_at;      // UTC, null if none
+    public string last_assessment_completed_at;  // UTC, null if none
+    public CooldownRule guided;
+    public CooldownRule assessment;
+    public CooldownRule reassessment;
+}
+
+[Serializable]
+public class ModulesResponse
+{
+    public CooldownInfo cooldown;
+    public List<Module> modules;
+}
+
+[Serializable]
+public class SessionCooldownResponse   // 429 body
+{
+    public string message;
+    public string cooldown_rule;          // guided_time | assessment_time | reassessment_time
+    public long cooldown_remaining_ms;
+    public string next_available_at;      // UTC
+    public CooldownInfo cooldown;
+}
 [Serializable]
 public class ModuleList
 {
@@ -362,13 +435,23 @@ public class Simulation
     public string sim_name;
     public string sim_icon;
     public string description;
+    public Attempts attempts;
     public string bundle_code;
     public string bundle_path;
     public string bundle_uuid;
     public string lang_asset_path;
     public string lang_asset_code;
 }
-
+[Serializable]
+public class Attempts
+{
+    public int guided_completed_count;
+    public int assessment_completed_count;
+    public int assessment_passed_count;
+    public int guided_required;
+    public int assessment_required;
+    public bool is_completed;
+}
 [Serializable]
 public class SimulationList
 {
@@ -399,7 +482,7 @@ public class Summary
     public int total_attempts;
     public int guided_attempts;
     public int assessment_attempts;
-    public int total_score;
+    public float total_score;
     public int total_time_spent;
 }
 

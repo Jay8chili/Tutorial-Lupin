@@ -183,6 +183,7 @@ public class HandPoseLock : MonoBehaviour
         // so they see live data immediately.
         SetAdditionalDrivers(true);
         _isLocked = false;
+        GetComponent<GrabPinchDetector>().ClearCurrentGrab();
 
     }
 

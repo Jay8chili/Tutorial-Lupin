@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -43,7 +44,15 @@ public class LocalizationManager : MonoBehaviour
 
         listLoader = GetComponent<LanguageListLoader>();
     }
+    private void Start()
+    {
+        /*if(currentLanguage != null)
+        {
+            SetLanguage(currentLanguage);
+            OnLanguageChanged?.Invoke();
+        }*/
 
+    }
     private void OnDestroy()
     {
         if (_instance == this) _instance = null;
@@ -110,7 +119,7 @@ public class LocalizationManager : MonoBehaviour
         ClearPackage();   // Old-language entries must not survive the switch.
         RaiseChanged();
     }
-
+    
     // ---------------------------------------------------------------------
     // Package loading
     // ---------------------------------------------------------------------
@@ -165,6 +174,66 @@ public class LocalizationManager : MonoBehaviour
         Debug.Log($"[Localization] Loaded {package.textData.Length} text entries for '{package.languageCode}'.");
 
         RaiseChanged();
+    }
+
+    /// <summary>
+    /// Re-installs the current language's package from the authoring table and
+    /// refreshes every subscribed label.
+    ///
+    /// Needed when the main scene is (re)loaded - for instance on the way back
+    /// from a simulation bundle. SetLanguage cannot do this job: it early-outs
+    /// when the code has not changed, so asking it to "re-apply the current
+    /// language" is always a no-op, and on the paths where it does run it CLEARS
+    /// the package rather than rebuilding it.
+    ///
+    /// A no-op in the default language, which needs no pack - every label is
+    /// already showing its authored string.
+    /// </summary>
+    /// <summary>
+    /// Re-fetches the language list so the picker is rebuilt for the scene that
+    /// just loaded. The buttons are scene objects, so they die with the scene and
+    /// nothing recreates them on its own.
+    /// </summary>
+    public void RefreshLanguageList()
+    {
+        // GetAllLanguages is the path this project actually uses - it posts to
+        // /languages and hands the result to PopulateLanguages -> selector.Build.
+        // LanguageListLoader is a second, older route that is not present in the
+        // home scene, so it is only used if one happens to be there.
+        if (listLoader == null) listLoader = GetComponent<LanguageListLoader>();
+        if (listLoader == null) listLoader = FindFirstObjectByType<LanguageListLoader>(FindObjectsInactive.Include);
+
+        // isActiveAndEnabled, not just null. The home scene carries a DISABLED
+        // LanguageListLoader with no selector assigned - the abandoned route - and
+        // FindFirstObjectByType returns disabled components happily, so a plain
+        // null check picked the dead path over the working one and no buttons
+        // were ever built.
+        if (listLoader != null && listLoader.isActiveAndEnabled)
+        {
+            listLoader.ListLanguages();
+            return;
+        }
+
+        GetAllLanguages();
+    }
+
+    public void ReapplyCurrentLanguage()
+    {
+        if (IsDefaultLanguage)
+        {
+            RaiseChanged();
+            return;
+        }
+
+        if (table == null)
+        {
+            Debug.LogWarning("[Localization] No table assigned - cannot re-apply " +
+                             $"'{CurrentLanguage}'; authored text will be used.");
+            RaiseChanged();
+            return;
+        }
+
+        LoadPackage(table.BuildPackage(CurrentLanguage));
     }
 
     public void ClearPackage()
@@ -340,24 +409,96 @@ public class LocalizationManager : MonoBehaviour
             languages = listOfLanguages
         };
         string response = JsonUtility.ToJson(resquest);
-        StartCoroutine(NewAPIManager.Instance.PostWebRequest(langs, response, (res) =>
+        StartCoroutine(FetchLanguages(langs, response));
+    }
+
+    /// <summary>
+    /// NewAPIManager.PostWebRequest only invokes its callback on a 200. On a connection
+    /// error, timeout or 4xx/5xx it shows a toast and never calls back - which left the
+    /// language panel up with no buttons, and a returning user never auto-logged in
+    /// (NewLoginManager waits for a language to be chosen). Run the request here, and if
+    /// it finished without calling back, treat it as "no choice available".
+    /// </summary>
+    private IEnumerator FetchLanguages(string url, string body)
+    {
+        bool responded = false;
+
+        yield return NewAPIManager.Instance.PostWebRequest(url, body, (res) =>
         {
+            responded = true;
             Debug.Log("Ressss" + res);
             PopulateLanguages(res);
-        }, true));
+        }, true);
+
+        if (!responded)
+        {
+            Debug.LogWarning("[Localization] Language-list request failed - falling back to the default language.");
+            PopulateLanguages(null);   // empty -> UseDefaultOnly()
+        }
     }
 
     public void PopulateLanguages(string languageResponse)
     {
         Debug.Log("Languagess" + languageResponse);
 
-        LanguageListResponse list = JsonUtility.FromJson<LanguageListResponse>(languageResponse);
+        LanguageSelector selector = ResolveLanguageSelector();
+        if (selector == null)
+        {
+            // Nothing to show a choice on, so make the only safe choice. Without this a
+            // returning user never auto-logged in: NewLoginManager waits for LanguageChosen.
+            Debug.LogWarning("[Localization] No LanguageSelector in the loaded scene - using the default language.");
+            SetLanguage(DefaultLanguage);
+            LanguageSelector.RaiseLanguageChosen();
+            return;
+        }
 
-        Debug.Log("Default  : " + list.default_language);
-        Debug.Log("Languagee 1" + list.languages[0]);
-        Debug.Log("Languagee 2" + list.languages[01]);
+        string trimmed = languageResponse == null ? string.Empty : languageResponse.Trim();
+        if (trimmed.Length == 0)
+        {
+            // A failed fetch is "no choice available", same as an empty list: fall
+            // back to the default rather than leave a stale previous selection
+            // with no button to change it.
+            Debug.LogWarning("[Localization] Empty language-list response - falling back to the default language.");
+            selector.UseDefaultOnly();
+            return;
+        }
 
-        languageSelector.Build(list);
+        // JsonUtility only deserializes a JSON OBJECT, so a bare array or an error
+        // page throws "JSON must represent an object type" straight out of this web
+        // callback, taking the rest of the response handling with it. A top-level
+        // array still carries the codes, so wrap it into the expected shape.
+        string json = trimmed[0] == '[' ? "{\"languages\":" + trimmed + "}" : trimmed;
+
+        LanguageListResponse list;
+        try
+        {
+            list = JsonUtility.FromJson<LanguageListResponse>(json);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[Localization] Could not parse the language list ({e.Message}) - falling back to the default language. Response: {languageResponse}");
+            selector.UseDefaultOnly();
+            return;
+        }
+
+        // Build() itself handles an empty list or a default-only list.
+        selector.Build(list);
+    }
+
+    /// <summary>
+    /// The selector belonging to the CURRENTLY loaded scene.
+    ///
+    /// languageSelector is a reference into the home scene held by a
+    /// DontDestroyOnLoad object, so after a simulation destroys that scene it
+    /// points at a destroyed object - which compares equal to null in Unity, so
+    /// Build() was being skipped and the picker came back empty.
+    /// </summary>
+    private LanguageSelector ResolveLanguageSelector()
+    {
+        if (languageSelector == null)
+            languageSelector = FindFirstObjectByType<LanguageSelector>(FindObjectsInactive.Include);
+
+        return languageSelector;
     }
 
 }

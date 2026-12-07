@@ -351,7 +351,7 @@ namespace SimulationSystem.V02.Editor
             }
         }
 
-        private void OnDisable()  => PerformAutoSave(null, null);
+        private void OnDisable() => PerformAutoSave(null, null);
         private void OnLostFocus() => PerformAutoSave(null, null);
 
         // Saves to the auto-save path. If steps/languages are not provided,
@@ -408,24 +408,24 @@ namespace SimulationSystem.V02.Editor
             var d = new WizardSaveData
             {
                 simulationManagerPath = ScenePath(simulationManager != null ? simulationManager.gameObject : null),
-                statesParentPath      = ScenePath(statesParent),
-                detectParentPath      = ScenePath(detectParent),
-                gazeParentPath        = ScenePath(gazeParent),
-                grabParentPath        = ScenePath(grabParent),
-                idleParentPath        = ScenePath(idleParent),
-                uiParentPath          = ScenePath(uiParent),
-                detectPrefabPath      = AssetDatabase.GetAssetPath(detectPrefab),
-                gazePrefabPath        = AssetDatabase.GetAssetPath(gazePrefab),
-                grabPrefabPath        = AssetDatabase.GetAssetPath(grabPrefab),
-                idlePrefabPath        = AssetDatabase.GetAssetPath(idlePrefab),
-                uiPrefabPath          = AssetDatabase.GetAssetPath(uiPrefab),
-                staticUIPrefabPath    = AssetDatabase.GetAssetPath(staticUIPrefab),
-                leftIndexFingerPath   = ScenePath(leftIndexFinger),
-                rightIndexFingerPath  = ScenePath(rightIndexFinger),
+                statesParentPath = ScenePath(statesParent),
+                detectParentPath = ScenePath(detectParent),
+                gazeParentPath = ScenePath(gazeParent),
+                grabParentPath = ScenePath(grabParent),
+                idleParentPath = ScenePath(idleParent),
+                uiParentPath = ScenePath(uiParent),
+                detectPrefabPath = AssetDatabase.GetAssetPath(detectPrefab),
+                gazePrefabPath = AssetDatabase.GetAssetPath(gazePrefab),
+                grabPrefabPath = AssetDatabase.GetAssetPath(grabPrefab),
+                idlePrefabPath = AssetDatabase.GetAssetPath(idlePrefab),
+                uiPrefabPath = AssetDatabase.GetAssetPath(uiPrefab),
+                staticUIPrefabPath = AssetDatabase.GetAssetPath(staticUIPrefab),
+                leftIndexFingerPath = ScenePath(leftIndexFinger),
+                rightIndexFingerPath = ScenePath(rightIndexFinger),
                 detectGazeShellOffset = detectGazeShellOffset,
-                tsvPath               = _tsvPath,
+                tsvPath = _tsvPath,
                 generateAudioOnCreate = generateAudioOnCreate,
-                languages             = languages != null ? new List<string>(languages) : new List<string>(),
+                languages = languages != null ? new List<string>(languages) : new List<string>(),
             };
             if (steps != null)
                 foreach (var s in steps) d.steps.Add(PackStep(s));
@@ -436,25 +436,25 @@ namespace SimulationSystem.V02.Editor
             out List<SimToolStepData> steps, out List<string> languages)
         {
             var mgGO = FindSceneGO(data.simulationManagerPath);
-            simulationManager     = mgGO != null ? mgGO.GetComponent<SimulationManager>() : null;
-            statesParent          = FindSceneTransform(data.statesParentPath);
-            detectParent          = FindSceneTransform(data.detectParentPath);
-            gazeParent            = FindSceneTransform(data.gazeParentPath);
-            grabParent            = FindSceneTransform(data.grabParentPath);
-            idleParent            = FindSceneTransform(data.idleParentPath);
-            uiParent              = FindSceneTransform(data.uiParentPath);
-            detectPrefab          = AssetDatabase.LoadAssetAtPath<GameObject>(data.detectPrefabPath);
-            gazePrefab            = AssetDatabase.LoadAssetAtPath<GameObject>(data.gazePrefabPath);
-            grabPrefab            = AssetDatabase.LoadAssetAtPath<GameObject>(data.grabPrefabPath);
-            idlePrefab            = AssetDatabase.LoadAssetAtPath<GameObject>(data.idlePrefabPath);
-            uiPrefab              = AssetDatabase.LoadAssetAtPath<GameObject>(data.uiPrefabPath);
-            staticUIPrefab        = AssetDatabase.LoadAssetAtPath<GameObject>(data.staticUIPrefabPath);
-            leftIndexFinger       = FindSceneGO(data.leftIndexFingerPath);
-            rightIndexFinger      = FindSceneGO(data.rightIndexFingerPath);
+            simulationManager = mgGO != null ? mgGO.GetComponent<SimulationManager>() : null;
+            statesParent = FindSceneTransform(data.statesParentPath);
+            detectParent = FindSceneTransform(data.detectParentPath);
+            gazeParent = FindSceneTransform(data.gazeParentPath);
+            grabParent = FindSceneTransform(data.grabParentPath);
+            idleParent = FindSceneTransform(data.idleParentPath);
+            uiParent = FindSceneTransform(data.uiParentPath);
+            detectPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.detectPrefabPath);
+            gazePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.gazePrefabPath);
+            grabPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.grabPrefabPath);
+            idlePrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.idlePrefabPath);
+            uiPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.uiPrefabPath);
+            staticUIPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(data.staticUIPrefabPath);
+            leftIndexFinger = FindSceneGO(data.leftIndexFingerPath);
+            rightIndexFinger = FindSceneGO(data.rightIndexFingerPath);
             detectGazeShellOffset = data.detectGazeShellOffset;
-            _tsvPath              = data.tsvPath ?? string.Empty;
+            _tsvPath = data.tsvPath ?? string.Empty;
             generateAudioOnCreate = data.generateAudioOnCreate;
-            languages             = data.languages ?? new List<string>();
+            languages = data.languages ?? new List<string>();
             steps = data.steps != null
                 ? data.steps.ConvertAll(UnpackStep)
                 : new List<SimToolStepData>();
@@ -464,120 +464,120 @@ namespace SimulationSystem.V02.Editor
 
         private static WizardStepSave PackStep(SimToolStepData s) => new WizardStepSave
         {
-            stepName                = s.stepName,
-            foldout                 = s.foldout,
-            languageTexts           = new List<string>(s.languageTexts),
-            teleportOnStart         = s.teleportOnStart,
-            teleportTargetPath      = ScenePath(s.teleportTarget),
-            hasPrePrompt            = s.hasPrePrompt,
-            prePromptLanguageTexts  = new List<string>(s.prePromptLanguageTexts),
-            hasPostPrompt           = s.hasPostPrompt,
+            stepName = s.stepName,
+            foldout = s.foldout,
+            languageTexts = new List<string>(s.languageTexts),
+            teleportOnStart = s.teleportOnStart,
+            teleportTargetPath = ScenePath(s.teleportTarget),
+            hasPrePrompt = s.hasPrePrompt,
+            prePromptLanguageTexts = new List<string>(s.prePromptLanguageTexts),
+            hasPostPrompt = s.hasPostPrompt,
             postPromptLanguageTexts = new List<string>(s.postPromptLanguageTexts),
-            parsedAdditionalPrompt  = s.parsedAdditionalPrompt,
-            interactions            = s.interactions.ConvertAll(PackInteraction),
+            parsedAdditionalPrompt = s.parsedAdditionalPrompt,
+            interactions = s.interactions.ConvertAll(PackInteraction),
         };
 
         private static SimToolStepData UnpackStep(WizardStepSave s) => new SimToolStepData
         {
-            stepName                = s.stepName ?? string.Empty,
-            foldout                 = s.foldout,
-            languageTexts           = s.languageTexts ?? new List<string>(),
-            teleportOnStart         = s.teleportOnStart,
-            teleportTarget          = FindSceneTransform(s.teleportTargetPath),
-            hasPrePrompt            = s.hasPrePrompt,
-            prePromptLanguageTexts  = s.prePromptLanguageTexts ?? new List<string>(),
-            hasPostPrompt           = s.hasPostPrompt,
+            stepName = s.stepName ?? string.Empty,
+            foldout = s.foldout,
+            languageTexts = s.languageTexts ?? new List<string>(),
+            teleportOnStart = s.teleportOnStart,
+            teleportTarget = FindSceneTransform(s.teleportTargetPath),
+            hasPrePrompt = s.hasPrePrompt,
+            prePromptLanguageTexts = s.prePromptLanguageTexts ?? new List<string>(),
+            hasPostPrompt = s.hasPostPrompt,
             postPromptLanguageTexts = s.postPromptLanguageTexts ?? new List<string>(),
-            parsedAdditionalPrompt  = s.parsedAdditionalPrompt ?? string.Empty,
-            interactions            = s.interactions?.ConvertAll(UnpackInteraction) ?? new List<SimToolInteractionConfig>(),
+            parsedAdditionalPrompt = s.parsedAdditionalPrompt ?? string.Empty,
+            interactions = s.interactions?.ConvertAll(UnpackInteraction) ?? new List<SimToolInteractionConfig>(),
         };
 
         private static WizardInteractionSave PackInteraction(SimToolInteractionConfig cfg) => new WizardInteractionSave
         {
-            type                 = cfg.type.ToString(),
-            foldout              = cfg.foldout,
-            staticUI             = cfg.staticUI,
+            type = cfg.type.ToString(),
+            foldout = cfg.foldout,
+            staticUI = cfg.staticUI,
             staticUIPositionPath = ScenePath(cfg.staticUIPosition),
-            detectData           = PackDetect(cfg.detectData),
-            grabData             = PackGrab(cfg.grabData),
+            detectData = PackDetect(cfg.detectData),
+            grabData = PackGrab(cfg.grabData),
         };
 
         private static SimToolInteractionConfig UnpackInteraction(WizardInteractionSave d) => new SimToolInteractionConfig
         {
-            type             = Enum.TryParse<SimToolInteractionType>(d.type, out var t) ? t : SimToolInteractionType.Idle,
-            foldout          = d.foldout,
-            staticUI         = d.staticUI,
+            type = Enum.TryParse<SimToolInteractionType>(d.type, out var t) ? t : SimToolInteractionType.Idle,
+            foldout = d.foldout,
+            staticUI = d.staticUI,
             staticUIPosition = FindSceneTransform(d.staticUIPositionPath),
-            detectData       = d.detectData != null ? UnpackDetect(d.detectData) : new SimToolDetectData(),
-            grabData         = d.grabData   != null ? UnpackGrab(d.grabData)     : new SimToolGrabData(),
+            detectData = d.detectData != null ? UnpackDetect(d.detectData) : new SimToolDetectData(),
+            grabData = d.grabData != null ? UnpackGrab(d.grabData) : new SimToolGrabData(),
         };
 
         private static WizardDetectSave PackDetect(SimToolDetectData d) => new WizardDetectSave
         {
-            detectObjectPaths         = d.detectObjects.ConvertAll(go => ScenePath(go)),
+            detectObjectPaths = d.detectObjects.ConvertAll(go => ScenePath(go)),
             detectObjectsAreGrabbable = d.detectObjectsAreGrabbable,
-            detectMode                = d.detectMode.ToString(),
-            targetObjectPath          = ScenePath(d.targetObject),
-            separateSources           = d.separateSources,
-            combinedSourcePath        = ScenePath(d.combinedSource),
-            meshSourcePath            = ScenePath(d.meshSource),
-            positionSourcePath        = ScenePath(d.positionSource),
-            gazeRayOriginPath         = ScenePath(d.gazeRayOrigin),
-            colliderMode              = d.colliderMode.ToString(),
-            voxelResolution           = d.voxelSettings.resolution,
-            voxelHollow               = d.voxelSettings.hollow,
-            voxelMergeBoxes           = d.voxelSettings.mergeBoxes,
-            voxelSkinPadding          = d.voxelSettings.skinPadding,
+            detectMode = d.detectMode.ToString(),
+            targetObjectPath = ScenePath(d.targetObject),
+            separateSources = d.separateSources,
+            combinedSourcePath = ScenePath(d.combinedSource),
+            meshSourcePath = ScenePath(d.meshSource),
+            positionSourcePath = ScenePath(d.positionSource),
+            gazeRayOriginPath = ScenePath(d.gazeRayOrigin),
+            colliderMode = d.colliderMode.ToString(),
+            voxelResolution = d.voxelSettings.resolution,
+            voxelHollow = d.voxelSettings.hollow,
+            voxelMergeBoxes = d.voxelSettings.mergeBoxes,
+            voxelSkinPadding = d.voxelSettings.skinPadding,
         };
 
         private static SimToolDetectData UnpackDetect(WizardDetectSave d) => new SimToolDetectData
         {
-            detectObjects             = d.detectObjectPaths?.ConvertAll(FindSceneGO) ?? new List<GameObject>(),
+            detectObjects = d.detectObjectPaths?.ConvertAll(FindSceneGO) ?? new List<GameObject>(),
             detectObjectsAreGrabbable = d.detectObjectsAreGrabbable,
-            detectMode                = Enum.TryParse<DetectInteractionMode>(d.detectMode, out var dm) ? dm : DetectInteractionMode.DetectWithGrab,
-            targetObject              = FindSceneGO(d.targetObjectPath),
-            separateSources           = d.separateSources,
-            combinedSource            = FindSceneGO(d.combinedSourcePath),
-            meshSource                = FindSceneGO(d.meshSourcePath),
-            positionSource            = FindSceneGO(d.positionSourcePath),
-            gazeRayOrigin             = FindSceneTransform(d.gazeRayOriginPath),
-            colliderMode              = Enum.TryParse<SimToolColliderMode>(d.colliderMode, out var cm) ? cm : SimToolColliderMode.Box,
-            voxelSettings             = new SimToolVoxelSettings
+            detectMode = Enum.TryParse<DetectInteractionMode>(d.detectMode, out var dm) ? dm : DetectInteractionMode.DetectWithGrab,
+            targetObject = FindSceneGO(d.targetObjectPath),
+            separateSources = d.separateSources,
+            combinedSource = FindSceneGO(d.combinedSourcePath),
+            meshSource = FindSceneGO(d.meshSourcePath),
+            positionSource = FindSceneGO(d.positionSourcePath),
+            gazeRayOrigin = FindSceneTransform(d.gazeRayOriginPath),
+            colliderMode = Enum.TryParse<SimToolColliderMode>(d.colliderMode, out var cm) ? cm : SimToolColliderMode.Box,
+            voxelSettings = new SimToolVoxelSettings
             {
-                resolution  = d.voxelResolution,
-                hollow      = d.voxelHollow,
-                mergeBoxes  = d.voxelMergeBoxes,
+                resolution = d.voxelResolution,
+                hollow = d.voxelHollow,
+                mergeBoxes = d.voxelMergeBoxes,
                 skinPadding = d.voxelSkinPadding,
             },
         };
 
         private static WizardGrabSave PackGrab(SimToolGrabData g) => new WizardGrabSave
         {
-            targetObjectPath   = ScenePath(g.targetObject),
-            separateSources    = g.separateSources,
+            targetObjectPath = ScenePath(g.targetObject),
+            separateSources = g.separateSources,
             combinedSourcePath = ScenePath(g.combinedSource),
-            meshSourcePath     = ScenePath(g.meshSource),
+            meshSourcePath = ScenePath(g.meshSource),
             positionSourcePath = ScenePath(g.positionSource),
-            colliderMode       = g.colliderMode.ToString(),
-            voxelResolution    = g.voxelSettings.resolution,
-            voxelHollow        = g.voxelSettings.hollow,
-            voxelMergeBoxes    = g.voxelSettings.mergeBoxes,
-            voxelSkinPadding   = g.voxelSettings.skinPadding,
+            colliderMode = g.colliderMode.ToString(),
+            voxelResolution = g.voxelSettings.resolution,
+            voxelHollow = g.voxelSettings.hollow,
+            voxelMergeBoxes = g.voxelSettings.mergeBoxes,
+            voxelSkinPadding = g.voxelSettings.skinPadding,
         };
 
         private static SimToolGrabData UnpackGrab(WizardGrabSave g) => new SimToolGrabData
         {
-            targetObject    = FindSceneGO(g.targetObjectPath),
+            targetObject = FindSceneGO(g.targetObjectPath),
             separateSources = g.separateSources,
-            combinedSource  = FindSceneGO(g.combinedSourcePath),
-            meshSource      = FindSceneGO(g.meshSourcePath),
-            positionSource  = FindSceneGO(g.positionSourcePath),
-            colliderMode    = Enum.TryParse<SimToolColliderMode>(g.colliderMode, out var cm) ? cm : SimToolColliderMode.Box,
-            voxelSettings   = new SimToolVoxelSettings
+            combinedSource = FindSceneGO(g.combinedSourcePath),
+            meshSource = FindSceneGO(g.meshSourcePath),
+            positionSource = FindSceneGO(g.positionSourcePath),
+            colliderMode = Enum.TryParse<SimToolColliderMode>(g.colliderMode, out var cm) ? cm : SimToolColliderMode.Box,
+            voxelSettings = new SimToolVoxelSettings
             {
-                resolution  = g.voxelResolution,
-                hollow      = g.voxelHollow,
-                mergeBoxes  = g.voxelMergeBoxes,
+                resolution = g.voxelResolution,
+                hollow = g.voxelHollow,
+                mergeBoxes = g.voxelMergeBoxes,
                 skinPadding = g.voxelSkinPadding,
             },
         };
@@ -2337,6 +2337,13 @@ namespace SimulationSystem.V02.Editor
         private GrabInteraction BuildGrabInteraction(
             SimToolGrabData g, string stepName, string interName,
             Transform parent, Dictionary<GameObject, Interactions> built = null)
+            => BuildGrabInteraction(g, interName, parent, _wizard.grabPrefab, built);
+
+        // Static so other wizards (e.g. PartsIdentificationWizard) can build grabs
+        // with the same pipeline, passing their own grab prefab.
+        internal static GrabInteraction BuildGrabInteraction(
+            SimToolGrabData g, string interName, Transform parent,
+            GameObject grabPrefab, Dictionary<GameObject, Interactions> built = null)
         {
             // ── Validate sources ──────────────────────────────────────────────
             if (!g.separateSources && g.combinedSource == null)
@@ -2388,8 +2395,6 @@ namespace SimulationSystem.V02.Editor
 
             if (go == null)
             {
-                GameObject grabPrefab = _wizard.grabPrefab;
-
                 if (grabPrefab != null)
                 {
                     go = (GameObject)PrefabUtility.InstantiatePrefab(grabPrefab);

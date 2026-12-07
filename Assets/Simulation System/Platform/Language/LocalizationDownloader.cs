@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using UnityEngine;
@@ -31,6 +32,9 @@ public class LocalizationDownloader : MonoBehaviour
 
     [Header("Pack layout")]
     [SerializeField] private string jsonFileName = "localization.json";
+
+    /// <summary>Written into a simulation pack's folder to record which url it was extracted from - see DownloadSimulationLanguageRoutine.</summary>
+    private const string sourceStampFileName = ".source";
     [SerializeField] private string audioFolderName = "Audio";
 
     [Header("Caching")]
@@ -205,16 +209,57 @@ public class LocalizationDownloader : MonoBehaviour
         StartCoroutine(DownloadSimulationLanguageRoutine(zipUrl, bundleCode, languageCode, onComplete));
     }
 
+    /// <summary>
+    /// Extract roots with a download+unzip currently in progress. Lets the
+    /// injector tell "not there YET" apart from "not there" - the bundle is
+    /// loaded the moment Launch is pressed, and on a headset its scene is up and
+    /// asking for localization.json well before the zip has finished arriving.
+    /// </summary>
+    private readonly HashSet<string> _simulationPacksInFlight = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>True while this simulation's language pack is still being downloaded or unzipped.</summary>
+    public bool IsSimulationPackInFlight(string bundleCode, string languageCode) =>
+        _simulationPacksInFlight.Contains(GetSimulationExtractRoot(bundleCode, languageCode));
+
     private IEnumerator DownloadSimulationLanguageRoutine(string zipUrl, string bundleCode, string languageCode, Action<bool> onComplete)
     {
         string extractRoot = GetSimulationExtractRoot(bundleCode, languageCode);
         string jsonPath = Path.Combine(extractRoot, jsonFileName);
 
-        if (useCachedPack && File.Exists(jsonPath))
+        _simulationPacksInFlight.Add(extractRoot);
+        try
+        {
+            yield return DownloadSimulationLanguage(zipUrl, extractRoot, jsonPath, bundleCode, languageCode, onComplete);
+        }
+        finally
+        {
+            _simulationPacksInFlight.Remove(extractRoot);
+        }
+    }
+
+    private IEnumerator DownloadSimulationLanguage(string zipUrl, string extractRoot, string jsonPath, string bundleCode, string languageCode, Action<bool> onComplete)
+    {
+
+        // The cache is keyed on the source url, not merely on "a pack exists".
+        //
+        // File.Exists alone made a re-published pack unreachable forever: the
+        // stale copy from the first run kept winning, and because a pack's ids
+        // are assigned per scan, a pack from an older scan resolves every id to
+        // the wrong object - it injects real translations into real labels, just
+        // the wrong pairing, which looks like a bug in the injector rather than
+        // a stale file.
+        string stampPath = Path.Combine(extractRoot, sourceStampFileName);
+
+        if (useCachedPack && File.Exists(jsonPath) && ReadStamp(stampPath) == zipUrl)
         {
             onComplete?.Invoke(true);
             yield break;
         }
+
+        // Anything already there came from a different url. Clear it out rather
+        // than unzipping over the top, which would leave orphaned files from the
+        // old pack behind (a renamed audio clip, a dropped entry).
+        SafeDeleteDirectory(extractRoot);
 
         string zipPath = Path.Combine(Application.persistentDataPath, $"simlang_{bundleCode}_{languageCode}.zip");
         Debug.Log("ZipPath " +  zipPath);
@@ -242,7 +287,47 @@ public class LocalizationDownloader : MonoBehaviour
         }
 
         SafeDelete(zipPath);
+        WriteStamp(stampPath, zipUrl);
         onComplete?.Invoke(true);
+    }
+
+    /// <summary>The url a cached pack was extracted from, or null if unknown.</summary>
+    private static string ReadStamp(string stampPath)
+    {
+        try
+        {
+            return File.Exists(stampPath) ? File.ReadAllText(stampPath).Trim() : null;
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[LocalizationDownloader] Could not read '{stampPath}': {e.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>Records the url a pack came from. Written last, so a failed extract never leaves a stamp claiming success.</summary>
+    private static void WriteStamp(string stampPath, string zipUrl)
+    {
+        try
+        {
+            File.WriteAllText(stampPath, zipUrl);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[LocalizationDownloader] Could not write '{stampPath}': {e.Message}");
+        }
+    }
+
+    private static void SafeDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, true);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[LocalizationDownloader] Could not clear '{path}': {e.Message}");
+        }
     }
 
     /// <summary>

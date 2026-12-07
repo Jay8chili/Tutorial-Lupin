@@ -1096,10 +1096,18 @@ namespace SimulationSystem.V02.Assistant
             if (state == null) return;
 
             _promptActive = true;
-
-            TextCompat.SetText(botPromptTextUni, botPromptText, state.promptText);
-            ForceRebuildLayout(botPromptPanel);
-            PopIn(botPromptPanel, ref _promptCts);
+            if (!SimulationManager.Instance.currentState.useStaticUIForPrompt)
+            {
+                TextCompat.SetText(botPromptTextUni, botPromptText, state.promptText);
+                ForceRebuildLayout(botPromptPanel);
+                PopIn(botPromptPanel, ref _promptCts);
+            }
+            else
+            {
+                TextCompat.SetText(SimulationManager.Instance.currentState.promptStaticUITextUni, SimulationManager.Instance.currentState.promptStaticUIText, state.promptText);
+                ForceRebuildLayout(SimulationManager.Instance.currentState.promptStaticUIPanel);
+                PopIn(SimulationManager.Instance.currentState.promptStaticUIPanel, ref _staticPromptCts);
+            }
 
             botController?.Summon();
             botController?.OnPromptShown();
@@ -1115,23 +1123,36 @@ namespace SimulationSystem.V02.Assistant
                 duration = state.promptAudio.length;
             }
 
-            StartCoroutine(HidePromptAfter(duration, false));
+            StartCoroutine(HidePromptAfter(duration, false, state));
         }
 
         /// <summary>
         /// Coroutine that waits for the prompt audio to finish, then hides the prompt panel.
         /// If <paramref name="moveToNextState"/> is true, advances the simulation automatically.
         /// Otherwise flushes any pending BotUI that was queued while the prompt was active.
+        ///
+        /// <paramref name="hintState"/> is the state a HINT prompt was taken on. The
+        /// post-prompt work at the bottom (resume, teleport, reveal visuals) belongs to
+        /// THAT state - if the step completed while the audio was still playing, the
+        /// simulation has moved on and that work must not be applied to the next step.
         /// </summary>
-        private IEnumerator HidePromptAfter(float delay, bool moveToNextState)
+        private IEnumerator HidePromptAfter(float delay, bool moveToNextState, SimulationState hintState = null)
         {
             if (delay > 0f) yield return new WaitForSeconds(delay);
             else yield return null;
 
             PromptCompleted?.Invoke();
+            if (!SimulationManager.Instance.currentState.useStaticUIForPrompt)
+            {
+                _promptActive = false;
+                PopOut(botPromptPanel, ref _promptCts);
+            }
+            else
+            {
+                _promptActive = false;
+                PopOut(SimulationManager.Instance.currentState.promptStaticUIPanel, ref _staticPromptCts);
 
-            _promptActive = false;
-            PopOut(botPromptPanel, ref _promptCts);
+            }
             _promptCoroutine = null;
 
             if (_currentPanel == ActivePanel.Prompt)
@@ -1156,8 +1177,70 @@ namespace SimulationSystem.V02.Assistant
                 _pendingOnComplete = null;
                 ShowBotUI(content, callback);
             }
-            SimulationManager.Instance.TogglePause();
+
+            // Everything below is the tail of a HINT (OnHintClicked paused the sim
+            // and hid the visuals; this undoes that). Two guards:
+            //
+            //  1. Only for the state the hint was taken on. If the step finished
+            //     while the hint audio was playing, MoveToNextState has already
+            //     run - and it resets the pause flag - so the old TogglePause()
+            //     here PAUSED the next step (every interaction's canInteract off:
+            //     "can't detect") and EnableVisualsAfterHint lit up the next
+            //     step's detect zone. Neither belongs to the new step.
+            //  2. Resume, never toggle. TogglePause() flips whatever state it
+            //     finds; ResumeSimulation() is a no-op when not paused, so it
+            //     can only ever undo the hint's own pause.
+            if (hintState != null && SimulationManager.Instance.currentState != hintState)
+                yield break;
+            //For ASSESSMENT MODE
+            SimulationManager.Instance.ResumeSimulation();
             AssessmentManager.Instance.EnableVisualsAfterHint(SimulationManager.Instance.currentState.currentInteraction);
+            if (SimulationManager.Instance.currentState.currentInteraction is DetectInteraction)
+            {
+                var detectInteraction = SimulationManager.Instance.currentState.currentInteraction as DetectInteraction;
+                if (detectInteraction.TeleportObjectToDetect)
+                {
+                    detectInteraction.canInteract = false;
+
+                    var movHelper = detectInteraction.ObjectsToBeDetectedList[0].GetComponent<MoveToHelper>();
+                    if (movHelper != null && !detectInteraction.ObjectsToBeDetectedList[0].GetComponent<GrabInteraction>().isGrabbed)
+                    {
+                        movHelper.TeleportThisObject();
+                    }
+                    else
+                    {
+                        detectInteraction.canInteract = true;
+                        foreach (var grab in detectInteraction.ObjectsToBeDetectedList)
+                        {
+                            if(grab.GetComponent<GrabInteraction>().grabHighlightController != null)
+                                grab.GetComponent<GrabInteraction>().grabHighlightController.HideHighlight();
+                            if(grab.GetComponent <GrabInteraction>().radialUI != null)
+                                grab.GetComponent<GrabInteraction>().radialUI.Hide();
+                        }
+                    }
+                }
+            }
+            else if(SimulationManager.Instance.currentState.currentInteraction is GrabInteraction)
+            {
+                var grabInteraction = SimulationManager.Instance.currentState.currentInteraction as GrabInteraction;
+                if (grabInteraction.TeleportThisObject)
+                {
+                    grabInteraction.canInteract = false;
+
+                    var movHelper = grabInteraction.gameObject.GetComponent<MoveToHelper>();
+                    if (movHelper != null && !grabInteraction.isGrabbed)
+                    {
+                        movHelper.TeleportThisObject();
+                    }
+                    else
+                    {
+                        grabInteraction.canInteract = true;
+                        grabInteraction.gameObject.GetComponent<GrabHighlightController>().HideHighlight();
+                        grabInteraction.GetComponent<GrabInteraction>().radialUI.Hide();
+
+                    }
+                }
+            }
         }
 
         /// <summary>
@@ -1171,8 +1254,11 @@ namespace SimulationSystem.V02.Assistant
         {
             // InterruptCurrentPanel pops out and stashes whatever is currently active,
             // then sets _currentPanel = Prompt. If nothing is active it is a no-op on the stash.
-            InterruptCurrentPanel(ActivePanel.Prompt);
-            PopIn(botPromptPanel, ref _promptCts);
+            if (SimulationManager.Instance.simulationMode != SimulationMode.Assessment)
+            {
+                InterruptCurrentPanel(ActivePanel.Prompt);
+                PopIn(botPromptPanel, ref _promptCts);
+            }
         }
 
         /// <summary>
@@ -1182,24 +1268,28 @@ namespace SimulationSystem.V02.Assistant
         /// </summary>
         private void OnBotDismissedWithKey()
         {
-            PopOut(botPromptPanel, ref _promptCts);
-
-            if (_currentPanel == ActivePanel.Prompt)
+            if (SimulationManager.Instance.simulationMode != SimulationMode.Assessment)
             {
-                _currentPanel = ActivePanel.None;
-                // Restores the panel that was active before X was pressed.
-                // If nothing was stashed this does nothing.
-                RestoreStashedPanel();
+                PopOut(botPromptPanel, ref _promptCts);
+
+                if (_currentPanel == ActivePanel.Prompt)
+                {
+                    _currentPanel = ActivePanel.None;
+                    // Restores the panel that was active before X was pressed.
+                    // If nothing was stashed this does nothing.
+                    RestoreStashedPanel();
+                }
+
             }
         }
 
         #endregion
 
-        // ─────────────────────────────────────────────
-        // LEGACY PROMPT API
-        // ─────────────────────────────────────────────
+            // ─────────────────────────────────────────────
+            // LEGACY PROMPT API
+            // ─────────────────────────────────────────────
 
-        #region Prompt API
+            #region Prompt API
 
         public void ShowPrompt(string message)
         {
@@ -1440,15 +1530,17 @@ namespace SimulationSystem.V02.Assistant
                 // Pop out the assist panel directly — do NOT use InterruptCurrentPanel here
                 // because we don't want to overwrite _stashedPanel. The original panel
                 // (e.g. BotUI) is already stashed from when Y was pressed; we preserve that.
-                PopOut(assistPanel, ref _assistCts);
-                _currentPanel = ActivePanel.None;
+              
+                    PopOut(assistPanel, ref _assistCts);
+                    _currentPanel = ActivePanel.None;
 
-                // Pop in help as the new active panel. No stash involved — assist is gone.
-                PopIn(helpPanel, ref _helpCts);
-                _isHelpVisible = true;
-                _currentPanel = ActivePanel.Help;
-                botController.OnHelpCalled();
-                HelpEnabled?.Invoke();
+                    // Pop in help as the new active panel. No stash involved — assist is gone.
+                    PopIn(helpPanel, ref _helpCts);
+                    _isHelpVisible = true;
+                    _currentPanel = ActivePanel.Help;
+                    botController.OnHelpCalled();
+                    HelpEnabled?.Invoke();
+                
             });
 
             helpCloseButton.OnButtonClicked.AddListener(() =>
@@ -1456,14 +1548,16 @@ namespace SimulationSystem.V02.Assistant
                 // Pop out help, then pop assist back in directly.
                 // Again, do NOT call RestoreStashedPanel — the original stashed panel
                 // (e.g. BotUI) must stay stashed until Y is pressed or guide is chosen.
-                PopOut(helpPanel, ref _helpCts);
-                _isHelpVisible = false;
+                
+                    PopOut(helpPanel, ref _helpCts);
+                    _isHelpVisible = false;
 
-                _currentPanel = ActivePanel.None;
+                    _currentPanel = ActivePanel.None;
 
-                PopIn(assistPanel, ref _assistCts);
-                _currentPanel = ActivePanel.Assist;
-                HelpDisabled?.Invoke();
+                    PopIn(assistPanel, ref _assistCts);
+                    _currentPanel = ActivePanel.Assist;
+                    HelpDisabled?.Invoke();
+                
             });
         }
 

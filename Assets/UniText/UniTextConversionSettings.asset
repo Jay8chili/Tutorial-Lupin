@@ -1,0 +1,31 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d11e2e2fc81daa7458a5e1557555ad70, type: 3}
+  m_Name: UniTextConversionSettings
+  m_EditorClassIdentifier: Assembly-CSharp::UniTextTools.EditorTools.UniTextConversionSettings
+  DefaultFontStack: {fileID: 11400000, guid: 6d8d2582ed31f9a4fbeb8ce25e10bbaa, type: 2}
+  DefaultAppearance: {fileID: 11400000, guid: 46ec62b7efe6de24d8634f32fad05be6, type: 2}
+  FontMappings: []
+  RequireExplicitFontMapping: 0
+  CopyText: 1
+  CopyFontSize: 1
+  CopyAutoSize: 1
+  CopyAlignment: 1
+  CopyWordWrap: 1
+  CopyDirection: 1
+  CopyColor: 1
+  CopyRaycastTarget: 1
+  CopyMaskable: 1
+  OverEdge: 0
+  UnderEdge: 0
+  LeadingDistribution: 0
+  WarnOnRichTextMarkup: 1

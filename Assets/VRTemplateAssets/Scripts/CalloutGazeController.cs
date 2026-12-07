@@ -44,7 +44,7 @@ namespace Unity.VRTemplate
             if (m_LargeMovementCoolDown < m_LargeMovementCoolDownTime)
                 return;
 
-            var dotProduct = Vector3.Dot(m_GazeTransform.forward, (transform.position - m_GazeTransform.position).normalized);
+           var dotProduct = Vector3.Dot(m_GazeTransform.forward, (transform.position - m_GazeTransform.position).normalized);
             if (dotProduct > m_FacingThreshold && !m_IsFacing)
                 FacingEntered();
             else if (dotProduct < m_FacingThreshold && m_IsFacing)

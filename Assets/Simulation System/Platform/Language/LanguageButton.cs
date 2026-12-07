@@ -31,6 +31,18 @@ public class LanguageButton : MonoBehaviour
     {
         if (button == null) button = GetComponent<Button>();
         if (label == null) label = GetComponentInChildren<UniText>();
+
+        // The indicator must be a CHILD, never this object itself. The prefab had
+        // it pointing at the button's own root, so SetSelected(false) deactivated
+        // every non-active language's button outright - the picker showed exactly
+        // one button, the selected one. Treat that assignment as "no indicator"
+        // rather than let it hide the button.
+        if (selectedIndicator == gameObject)
+        {
+            Debug.LogWarning($"[LanguageButton] selectedIndicator on '{name}' points at the button itself - ignoring it. " +
+                             "Assign a child object (highlight, underline, checkmark) instead.", this);
+            selectedIndicator = null;
+        }
     }
 
     /// <summary>Binds this instance to one language code.</summary>
@@ -41,7 +53,16 @@ public class LanguageButton : MonoBehaviour
 
         // UniText shapes this through HarfBuzz, so endonyms in Arabic, Hindi,
         // Japanese etc. render correctly with no per-language font juggling.
-        if (label != null) label.Text = displayName;
+        if (label != null)
+        {
+            label.Text = displayName;
+
+            // UniText implements IPointerClickHandler, so a raycast-targeting
+            // label captures the click instead of the Button under it and XRI
+            // never delivers it (press target != click target). Spawned at
+            // runtime, so the scene-load pass in PlatformGameManager misses it.
+            label.raycastTarget = false;
+        }
         
         if (button != null)
         {
@@ -62,7 +83,11 @@ public class LanguageButton : MonoBehaviour
     {
         if (selectedIndicator != null) selectedIndicator.SetActive(isSelected);
 
-        // Block re-clicking the language that is already active.
-        if (button != null) button.interactable = !isSelected;
+        // The button stays interactable either way. This used to disable the
+        // active language's button, and with no selectedIndicator assigned on the
+        // prefab that was the ONLY visible effect - so the picker looked like one
+        // broken button rather than one chosen language. Re-clicking the active
+        // language is already a no-op (SetLanguage early-outs on the same code),
+        // so there is nothing to guard against.
     }
 }

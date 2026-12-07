@@ -16,6 +16,22 @@ namespace SimulationSystem.V02.Editor
         [SerializeField] private List<int> serializedOverrideKeys = new List<int>();
         [SerializeField] private List<string> serializedOverrideValues = new List<string>();
         #endregion
+        #region Audio Backup Data
+        /// <summary>
+        /// One field's "before" snapshot: which GameObject (by hierarchy path,
+        /// since AudioClip fields live on a SimulationState component) and
+        /// which AudioClip property, plus the asset path of whatever clip (if
+        /// any) was assigned there before TTS generation first touched it.
+        /// </summary>
+        [Serializable]
+        private class AudioBackupEntry
+        {
+            public string path;              // Hierarchy path to the GameObject holding the SimulationState.
+            public string propName;          // "promptAudio" / "prePromptAudio" / "postPromptAudio".
+            public string originalAssetPath; // Asset path of the clip that was there before. Empty = was unassigned.
+        }
+        [Serializable] private class AudioBackupFile { public AudioBackupEntry[] entries; }
+        #endregion
         #region Constants & Fields
         // ================= CONFIG =================
         private const string VOICES_API = "https://p6mhete3gf.ap-south-1.awsapprunner.com/api/voices";
@@ -45,6 +61,7 @@ namespace SimulationSystem.V02.Editor
         private const float TEXT_AREA_MIN_HEIGHT_OVERRIDE = 42f;
         private const float DRAG_DROP_AREA_HEIGHT = 50f;
         private static readonly Color ClearButtonColor = new Color(1f, 0.45f, 0.45f);
+        private static readonly Color RestoreButtonColor = new Color(0.55f, 0.75f, 1f);
         // ================= LANGUAGE =================
         private string[] languageOptions = new string[] { "en-US", "en-IN", "hi-IN", "es-ES" };
         private int selectedLanguageIndex = 0;
@@ -269,7 +286,7 @@ namespace SimulationSystem.V02.Editor
                     "? Only checked Simulation Steps are generated.\nAudio Text is temporary and never modifies the original Simulation Prompt."),
                 EditorStyles.boldLabel);
 
-            if (GUILayout.Button(new GUIContent("All",  "Select every Simulation Step."),  GUILayout.Width(36)))
+            if (GUILayout.Button(new GUIContent("All", "Select every Simulation Step."), GUILayout.Width(36)))
                 SetAllObjectsSelected(true);
             if (GUILayout.Button(new GUIContent("None", "Deselect every Simulation Step."), GUILayout.Width(40)))
                 SetAllObjectsSelected(false);
@@ -290,8 +307,8 @@ namespace SimulationSystem.V02.Editor
                 GUIStyle centeredGrey = new GUIStyle(EditorStyles.label)
                 {
                     alignment = TextAnchor.MiddleCenter,
-                    wordWrap  = true,
-                    normal    = { textColor = Color.grey }
+                    wordWrap = true,
+                    normal = { textColor = Color.grey }
                 };
                 GUILayout.Label("Drag Simulation Steps here", centeredGrey);
                 GUILayout.Label("or click \"Add Simulation Step\"", centeredGrey);
@@ -358,9 +375,9 @@ namespace SimulationSystem.V02.Editor
                     if (!promptOverrides.ContainsKey(stateId))
                         promptOverrides[stateId] = state.promptText ?? string.Empty;
 
-                    bool isModified  = promptOverrides.TryGetValue(stateId, out string audioText)
+                    bool isModified = promptOverrides.TryGetValue(stateId, out string audioText)
                                        && audioText != state.promptText;
-                    bool isEditing   = editingStateId == stateId;
+                    bool isEditing = editingStateId == stateId;
                     bool isPreviewing = previewingStateId == stateId;
 
                     // ── Simulation Text (always read-only) ──────────────────
@@ -430,7 +447,7 @@ namespace SimulationSystem.V02.Editor
                         // ▶ Preview — single button: generate + auto-play
                         GUI.enabled = !isPreviewing && !isPreviewLoading;
                         if (GUILayout.Button(new GUIContent(
-                                isPreviewing ? "Previewing..." : "\u25b6 Preview",
+                                isPreviewing ? "Previewing..." : "▶ Preview",
                                 "Generate and immediately play a preview of the Audio Text.")))
                         {
                             if (CheckInternetConnection())
@@ -468,7 +485,7 @@ namespace SimulationSystem.V02.Editor
                     var centreStyle = new GUIStyle(EditorStyles.boldLabel)
                     {
                         alignment = TextAnchor.MiddleCenter,
-                        normal    = { textColor = new Color(0.3f, 0.6f, 1f) }
+                        normal = { textColor = new Color(0.3f, 0.6f, 1f) }
                     };
                     GUI.Label(stepsPanelRect, "Drop Simulation Steps Here", centreStyle);
                     Repaint();
@@ -498,7 +515,7 @@ namespace SimulationSystem.V02.Editor
         {
             // Status message
             MessageType msgType = isGenerating ? MessageType.Info
-                : generationFailCount > 0    ? MessageType.Warning
+                : generationFailCount > 0 ? MessageType.Warning
                 : generationSuccessCount > 0 ? MessageType.None
                 : MessageType.None;
             EditorGUILayout.HelpBox(generationStatus, msgType);
@@ -515,12 +532,12 @@ namespace SimulationSystem.V02.Editor
                 // Success / Fail counters
                 EditorGUILayout.BeginHorizontal();
                 GUIStyle successStyle = new GUIStyle(EditorStyles.miniLabel)
-                    { normal = { textColor = new Color(0.4f, 0.9f, 0.4f) } };
+                { normal = { textColor = new Color(0.4f, 0.9f, 0.4f) } };
                 GUIStyle failStyle = new GUIStyle(EditorStyles.miniLabel)
-                    { normal = { textColor = new Color(1f, 0.45f, 0.45f) } };
-                GUILayout.Label($"\u2714 Success: {generationSuccessCount}", successStyle);
+                { normal = { textColor = new Color(1f, 0.45f, 0.45f) } };
+                GUILayout.Label($"✔ Success: {generationSuccessCount}", successStyle);
                 GUILayout.Space(12);
-                GUILayout.Label($"\u2716 Failed: {generationFailCount}", failStyle);
+                GUILayout.Label($"✖ Failed: {generationFailCount}", failStyle);
                 GUILayout.FlexibleSpace();
                 EditorGUILayout.EndHorizontal();
 
@@ -559,7 +576,7 @@ namespace SimulationSystem.V02.Editor
             }
             GUI.backgroundColor = Color.white;
 
-            GUI.color   = ClearButtonColor;
+            GUI.color = ClearButtonColor;
             GUI.enabled = simulationObjects.Count > 0 && !isGenerating;
             if (GUILayout.Button(
                 new GUIContent("Clear Audio from All", "Remove generated audio clips from every Simulation Step in the list."),
@@ -570,7 +587,21 @@ namespace SimulationSystem.V02.Editor
                     "Clear Assigned Audio", "Cancel"))
                     ClearAudioFromAll();
             }
-            GUI.color   = Color.white;
+            GUI.color = Color.white;
+            GUI.enabled = true;
+
+            GUI.color = RestoreButtonColor;
+            GUI.enabled = HasAudioBackup() && !isGenerating;
+            if (GUILayout.Button(
+                new GUIContent("Restore Audio", "Put back whatever audio (or none) was assigned to each field before TTS generation last touched it, then clear the backup."),
+                GUILayout.Height(BUTTON_HEIGHT_CLEAR_ALL)))
+            {
+                if (EditorUtility.DisplayDialog("Restore Original Audio",
+                    "This reverts every TTS-assigned audio field back to whatever clip (or none) was assigned before generation touched it.\n\nThe backup is cleared afterward, so the next generation starts a fresh \"before\" snapshot. You can undo this in Unity.",
+                    "Restore", "Cancel"))
+                    RestoreAudio();
+            }
+            GUI.color = Color.white;
             GUI.enabled = true;
         }
         private void DrawVoiceDropdown()
@@ -601,7 +632,7 @@ namespace SimulationSystem.V02.Editor
             }
             return true;
         }
-        
+
         private IEnumerator PreviewAudioCoroutine()
         {
             if (string.IsNullOrWhiteSpace(previewText))
@@ -616,16 +647,16 @@ namespace SimulationSystem.V02.Editor
             var requestBody = new PreviewRequest
             {
                 languageCode = SelectedLanguage,
-                voiceName    = selectedVoice ?? "",
-                text         = previewText.Trim()
+                voiceName = selectedVoice ?? "",
+                text = previewText.Trim()
             };
 
-            string json        = JsonUtility.ToJson(requestBody);
-            byte[] jsonToSend  = Encoding.UTF8.GetBytes(json);
+            string json = JsonUtility.ToJson(requestBody);
+            byte[] jsonToSend = Encoding.UTF8.GetBytes(json);
 
             using (UnityWebRequest request = new UnityWebRequest(PREVIEW_API, "POST"))
             {
-                request.uploadHandler   = new UploadHandlerRaw(jsonToSend);
+                request.uploadHandler = new UploadHandlerRaw(jsonToSend);
                 request.downloadHandler = new DownloadHandlerBuffer();
                 request.SetRequestHeader("Content-Type", "application/json");
                 request.SetRequestHeader("x-auth-key", authKey);
@@ -633,7 +664,7 @@ namespace SimulationSystem.V02.Editor
 
                 if (request.result != UnityWebRequest.Result.Success)
                 {
-                    isPreviewLoading  = false;
+                    isPreviewLoading = false;
                     previewingStateId = -1;
                     Repaint();
                     yield break;
@@ -642,7 +673,7 @@ namespace SimulationSystem.V02.Editor
                 byte[] audioBytes = request.downloadHandler.data;
                 if (audioBytes == null || audioBytes.Length == 0)
                 {
-                    isPreviewLoading  = false;
+                    isPreviewLoading = false;
                     previewingStateId = -1;
                     Repaint();
                     yield break;
@@ -666,7 +697,7 @@ namespace SimulationSystem.V02.Editor
                     PlayPreviewClip(); // auto-play after generate
             }
 
-            isPreviewLoading  = false;
+            isPreviewLoading = false;
             previewingStateId = -1;
             Repaint();
         }
@@ -854,6 +885,11 @@ namespace SimulationSystem.V02.Editor
                     onComplete?.Invoke(false);
                     yield break;
                 }
+                // Snapshot whatever was assigned before TTS overwrites it - first time only,
+                // so re-generating this step later never clobbers the true original with an
+                // already-TTS'd clip. See RestoreAudio().
+                BackupAudioFieldIfNeeded(state, propName);
+
                 var so = new SerializedObject(state);
                 var p = so.FindProperty(propName);
                 if (p != null)
@@ -879,6 +915,10 @@ namespace SimulationSystem.V02.Editor
                 var p = so.FindProperty("promptAudio");
                 if (p != null && p.objectReferenceValue != null)
                 {
+                    // Same "before" snapshot as generation - Clear also overwrites the
+                    // field, so it should be just as restorable.
+                    BackupAudioFieldIfNeeded(state, "promptAudio");
+
                     Undo.RecordObject(state, "Clear assigned TTS audio");
                     p.objectReferenceValue = null;
                     so.ApplyModifiedProperties();
@@ -889,6 +929,158 @@ namespace SimulationSystem.V02.Editor
             AssetDatabase.SaveAssets();
             AddLog($"Cleared promptAudio assignments from {cleared} SimulationState(s). Generated files were kept.", MessageType.Info);
             Repaint();
+        }
+        #endregion
+        #region Audio Backup / Restore
+        private static string AudioBackupPath =>
+            Path.Combine(Directory.GetCurrentDirectory(), "Library", "tts_audio_backup.json");
+
+        private static bool HasAudioBackup()
+        {
+            if (!File.Exists(AudioBackupPath)) return false;
+            return LoadAudioBackupEntries().Count > 0;
+        }
+
+        private static List<AudioBackupEntry> LoadAudioBackupEntries()
+        {
+            if (!File.Exists(AudioBackupPath)) return new List<AudioBackupEntry>();
+
+            try
+            {
+                AudioBackupFile file = JsonUtility.FromJson<AudioBackupFile>(File.ReadAllText(AudioBackupPath));
+                return file?.entries != null ? new List<AudioBackupEntry>(file.entries) : new List<AudioBackupEntry>();
+            }
+            catch
+            {
+                return new List<AudioBackupEntry>();
+            }
+        }
+
+        private static void SaveAudioBackupEntries(List<AudioBackupEntry> entries)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(AudioBackupPath));
+            File.WriteAllText(AudioBackupPath, JsonUtility.ToJson(new AudioBackupFile { entries = entries.ToArray() }, true));
+        }
+
+        /// <summary>
+        /// Records whatever AudioClip currently sits in propName on state, but
+        /// only the FIRST time this (path, propName) pair is seen since the
+        /// backup was last restored/cleared - so generating (or clearing) the
+        /// same step a second time never overwrites the true original with an
+        /// already-TTS'd clip.
+        /// </summary>
+        private static void BackupAudioFieldIfNeeded(SimulationState state, string propName)
+        {
+            if (state == null) return;
+
+            string path = GetGameObjectPath(state.transform);
+            List<AudioBackupEntry> entries = LoadAudioBackupEntries();
+
+            for (int i = 0; i < entries.Count; i++)
+                if (entries[i].path == path && entries[i].propName == propName) return;   // Already backed up.
+
+            var so = new SerializedObject(state);
+            var p = so.FindProperty(propName);
+            string originalAssetPath = (p != null && p.objectReferenceValue != null)
+                ? AssetDatabase.GetAssetPath(p.objectReferenceValue)
+                : string.Empty;
+
+            entries.Add(new AudioBackupEntry { path = path, propName = propName, originalAssetPath = originalAssetPath });
+            SaveAudioBackupEntries(entries);
+        }
+
+        /// <summary>
+        /// Puts back whatever AudioClip (or "none") was assigned to each
+        /// backed-up field before TTS generation/Clear last touched it, then
+        /// clears the backup so the next generation starts a fresh "before"
+        /// snapshot - mirrors SceneToSpanishJson's text Apply/Restore.
+        /// </summary>
+        private void RestoreAudio()
+        {
+            List<AudioBackupEntry> entries = LoadAudioBackupEntries();
+            if (entries.Count == 0)
+            {
+                AddLog("Nothing to restore - no TTS-assigned audio has been backed up.", MessageType.Info);
+                return;
+            }
+
+            Undo.SetCurrentGroupName("Restore Original Audio");
+            int group = Undo.GetCurrentGroup();
+
+            int restored = 0, missing = 0;
+
+            for (int i = 0; i < entries.Count; i++)
+            {
+                AudioBackupEntry entry = entries[i];
+                SimulationState state = FindStateByPath(entry.path);
+                if (state == null) { missing++; continue; }
+
+                AudioClip original = string.IsNullOrEmpty(entry.originalAssetPath)
+                    ? null
+                    : AssetDatabase.LoadAssetAtPath<AudioClip>(entry.originalAssetPath);
+
+                var so = new SerializedObject(state);
+                var p = so.FindProperty(entry.propName);
+                if (p == null) continue;
+
+                Undo.RecordObject(state, "Restore Original Audio");
+                p.objectReferenceValue = original;
+                so.ApplyModifiedProperties();
+                EditorUtility.SetDirty(state);
+
+                restored++;
+            }
+
+            Undo.CollapseUndoOperations(group);
+
+            if (File.Exists(AudioBackupPath)) File.Delete(AudioBackupPath);
+
+            AssetDatabase.SaveAssets();
+
+            string message = $"Restored original audio on {restored} field(s).";
+            if (missing > 0) message += $" {missing} object(s) from the backup could not be found in the scene.";
+            AddLog(message, MessageType.Info);
+            Repaint();
+        }
+
+        /// <summary>Full hierarchy path to a Transform, e.g. "Root/Step_1/Panel" - same identity scheme SceneToSpanishJson uses for its text backup.</summary>
+        private static string GetGameObjectPath(Transform t)
+        {
+            StringBuilder sb = new StringBuilder(t.name);
+            Transform current = t.parent;
+            while (current != null)
+            {
+                sb.Insert(0, current.name + "/");
+                current = current.parent;
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>Resolves a GetGameObjectPath() string back to the SimulationState at that path in the active scene.</summary>
+        private static SimulationState FindStateByPath(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+
+            string[] segments = path.Split('/');
+
+            foreach (var root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+            {
+                if (root.name != segments[0]) continue;
+
+                Transform current = root.transform;
+                bool ok = true;
+
+                for (int i = 1; i < segments.Length; i++)
+                {
+                    Transform next = current.Find(segments[i]);
+                    if (next == null) { ok = false; break; }
+                    current = next;
+                }
+
+                if (ok) return current.GetComponent<SimulationState>();
+            }
+
+            return null;
         }
         #endregion
         #region Wizard Integration
@@ -1035,6 +1227,9 @@ namespace SimulationSystem.V02.Editor
                     bool isPrimary = langTexts.Count > 0 && langTexts[0].langCode == langCode;
                     if (isPrimary && entry.state != null)
                     {
+                        // Same "before" snapshot as the manual generation path.
+                        BackupAudioFieldIfNeeded(entry.state, propName);
+
                         var so = new SerializedObject(entry.state);
                         var p = so.FindProperty(propName);
                         if (p != null)

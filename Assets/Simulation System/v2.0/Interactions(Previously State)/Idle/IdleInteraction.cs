@@ -47,6 +47,25 @@ public class IdleInteraction : Interactions
         StopCoroutine(ExecuteInteraction());
     }
 
+    // An idle step is a self-running wait with no player input to re-engage it, so unlike the
+    // base behaviour (suspend, player re-engages) it freezes its elapsed time on pause and
+    // picks up where it left off on resume.
+    private bool _timerFrozenByPause;
+
+    public override void OnSimulationPaused()
+    {
+        if (!IsEngaged || IsCompleted || waitForManualAdvance) return;
+        _timerFrozenByPause = true;
+        StopTimer(false);   // keep elapsed time
+    }
+
+    public override void OnSimulationResumed()
+    {
+        if (!_timerFrozenByPause) return;
+        _timerFrozenByPause = false;
+        if (!IsCompleted) StartTimer();
+    }
+
     protected override IEnumerator ExecuteInteraction()
     {
         // When waiting for manual advance, skip the timer entirely and

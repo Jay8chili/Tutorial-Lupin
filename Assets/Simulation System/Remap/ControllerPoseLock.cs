@@ -117,6 +117,10 @@ public class ControllerPoseLock : MonoBehaviour
 
         SetAdditionalDrivers(true);
         isLocked = false;
+    
+        GetComponent<GrabPinchDetector>().ClearCurrentGrab();
+
+
 
     }
 

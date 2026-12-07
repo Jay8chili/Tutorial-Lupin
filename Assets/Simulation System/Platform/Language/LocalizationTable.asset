@@ -1003,3 +1003,184 @@ MonoBehaviour:
       value: Paso
       machineTranslated: 1
       translatedFrom: Step
+  - key: ContentManager_Module_MDI_Manufacturing
+    sourceText: Metered Dose Inhaler - Manufacturing
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: "Inhalador de dosis medida - Fabricaci\xF3n"
+      machineTranslated: 1
+      translatedFrom: Metered Dose Inhaler - Manufacturing
+  - key: ContentManager_Module_DPI_Manufacturing
+    sourceText: Dry Powder Inhaler -  Manufacturing
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: "Inhalador de polvo seco: fabricaci\xF3n"
+      machineTranslated: 1
+      translatedFrom: Dry Powder Inhaler -  Manufacturing
+  - key: ContentManager_Module_DPI_Filling
+    sourceText: Dry Powder Inhaler -  Filling
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Inhalador de polvo seco - Llenado
+      machineTranslated: 1
+      translatedFrom: Dry Powder Inhaler -  Filling
+  - key: ContentManager_Simulation_Dismantling
+    sourceText: Dismantling
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Desmantelamiento
+      machineTranslated: 1
+      translatedFrom: Dismantling
+  - key: ContentManager_Simulation_Assembly
+    sourceText: Assembly
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Asamblea
+      machineTranslated: 1
+      translatedFrom: Assembly
+  - key: ContentManager_Simulation_Line_Clearance
+    sourceText: Line Clearance
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: "Despeje de l\xEDnea"
+      machineTranslated: 1
+      translatedFrom: Line Clearance
+  - key: ContentManager_Simulation_Cleaning
+    sourceText: Cleaning
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Limpieza
+      machineTranslated: 1
+      translatedFrom: Cleaning
+  - key: ContentManager_Simulation_S_O
+    sourceText: Setup and Operation
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: "Configuraci\xF3n y operaci\xF3n"
+      machineTranslated: 1
+      translatedFrom: Setup and Operation
+  - key: ContentManager_Simulation_S_Os
+    sourceText: Setup and Operations
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: "Configuraci\xF3n y operaciones"
+      machineTranslated: 1
+      translatedFrom: Setup and Operations
+  - key: ContentManager_Simulation_PC
+    sourceText: Partial Cleaning
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Limpieza Parcial
+      machineTranslated: 1
+      translatedFrom: Partial Cleaning
+  - key: ContentManager_Simulation_MDI_Ethanol
+    sourceText: Cleaning using solvent as Ethanol
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Limpieza con disolvente como etanol.
+      machineTranslated: 1
+      translatedFrom: Cleaning using solvent as Ethanol
+  - key: ContentManager_Simulation_MDI_PW
+    sourceText: Cleaning using solvent as Purified Water
+    origin: ContentManager
+    translations:
+    - languageCode: es
+      value: Limpieza utilizando disolvente como agua purificada.
+      machineTranslated: 1
+      translatedFrom: Cleaning using solvent as Purified Water
+  - key: Cooldown_AvailableAt
+    sourceText: Available at
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: Disponible a las
+      machineTranslated: 1
+      translatedFrom: Available at
+  - key: Cooldown_In
+    sourceText: in
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: en
+      machineTranslated: 1
+      translatedFrom: in
+  - key: Cooldown_AvailableNow
+    sourceText: Available now
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: Disponible ahora
+      machineTranslated: 1
+      translatedFrom: Available now
+  - key: Cooldown_Guided
+    sourceText: Your guided session is in cooldown. Please wait before starting another
+      guided session.
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: "Tu sesi\xF3n guiada est\xE1 en tiempo de reutilizaci\xF3n. Espere antes
+        de comenzar otra sesi\xF3n guiada."
+      machineTranslated: 1
+      translatedFrom: Your guided session is in cooldown. Please wait before starting
+        another guided session.
+  - key: Cooldown_AssessmentAfterGuided
+    sourceText: The assessment unlocks after the cooldown from your last guided session.
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: "La evaluaci\xF3n se desbloquea despu\xE9s del tiempo de reutilizaci\xF3n
+        de su \xFAltima sesi\xF3n guiada."
+      machineTranslated: 1
+      translatedFrom: The assessment unlocks after the cooldown from your last guided
+        session.
+  - key: Cooldown_Reassessment
+    sourceText: You must wait before retaking the assessment.
+    origin: CooldownErrorPanel
+    translations:
+    - languageCode: es
+      value: "Debe esperar antes de volver a realizar la evaluaci\xF3n."
+      machineTranslated: 1
+      translatedFrom: You must wait before retaking the assessment.
+  - key: Cooldown_Panel_Title
+    sourceText: Session Unavailable
+    origin: CoolDownPanel
+    translations:
+    - languageCode: es
+      value: "Sesi\xF3n no disponible"
+      machineTranslated: 1
+      translatedFrom: Session Unavailable
+  - key: Cooldown_Panel_Home
+    sourceText: Home
+    origin: CoolDownPanel
+    translations:
+    - languageCode: es
+      value: Hogar
+      machineTranslated: 1
+      translatedFrom: Home
+  - key: DataContainer_Sim_GuidedComplete
+    sourceText: 'Guided Completed : '
+    origin: DataContainer
+    translations:
+    - languageCode: es
+      value: 'Guiado completado : '
+      machineTranslated: 1
+      translatedFrom: 'Guided Completed : '
+  - key: DataContainer_Sim_AssessmentPassed
+    sourceText: 'Assessment Passed : '
+    origin: DataContainer
+    translations:
+    - languageCode: es
+      value: "Evaluaci\xF3n aprobada : "
+      machineTranslated: 1
+      translatedFrom: 'Assessment Passed : '

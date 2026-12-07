@@ -121,6 +121,7 @@ namespace SimulationSystem.V02.Utility
             transform.position = pos.position;
             transform.rotation = pos.rotation;
 
+            Cc.enabled = true;
             // Small extra frame to let physics / tracking settle
             yield return null;
 
@@ -139,7 +140,6 @@ namespace SimulationSystem.V02.Utility
 
             yield return new WaitUntil(() => fadeInDone);
 
-            Cc.enabled = true;
             // Restore locomotion input now that the teleport is complete.
             foreach (var mp in moveProviders) mp.enabled = true;
 

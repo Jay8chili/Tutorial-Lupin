@@ -16,6 +16,7 @@ public class SessionManager : MonoBehaviour
     [SerializeField] private int activeSimulationID;
     [SerializeField] private int activeSessionID;
     [SerializeField] private UIAnimationHandler errorHandlerUI;
+    [SerializeField] private CooldownErrorPanel cooldownPanel;
 
     private NewAPICollections collections;
     SessionStepUpdateRequest updateRequest = new();
@@ -79,33 +80,51 @@ public class SessionManager : MonoBehaviour
             simulation_id = activeSimulationID,
             device_id = PlatformGameManager.Instance.GetDeviceID(),
             type = simType,
-            device_log= new((int)SystemInfo.batteryLevel, GetBattery(XRNode.LeftHand), GetBattery(XRNode.RightHand)),
+            device_log = new((int)SystemInfo.batteryLevel, GetBattery(XRNode.LeftHand), GetBattery(XRNode.RightHand)),
             steps = steps,
-            max_score = (int)maxScore
+            max_score = (Mathf.Round(maxScore))
         };
         
         string requestJson = JsonUtility.ToJson(request);
         if (simType == "Assessment")
             Debug.Log($"[Assessment] Creating session — max_score={request.max_score}, steps={steps.Count}");
-        StartCoroutine(NewAPIManager.Instance.PostWebRequest(collections.GetSessionStart(), requestJson,
-            (res) => {
-                SessionLogResponse response = JsonUtility.FromJson<SessionLogResponse>(res);
-                if (response != null)
-                {
-                    StopCoroutine(activeroutine);
-                    activeSessionID = response.session_id;
-                    SimulationManager.Instance.AssignStepSessionID(response.steps);
-                    updateRequest.session_id = response.session_id;
-                    ResetElapsedTime();
-                    if (simType == "Assessment")
-                        Debug.Log($"[Assessment] Session created — session_id={response.session_id}, steps assigned={response.steps.Count}");
-                    execution.Invoke();
-                }
-                else
-                {
-                    StartCoroutine(ScaleupAndDown());
-                }
-            }));
+        StartCoroutine(NewAPIManager.Instance.PostWebRequestWithStatus(collections.GetSessionStart(), requestJson, (code, body) =>
+        {
+            StopCoroutine(activeroutine);       // never auto-reshow the mode panel; each branch decides
+
+            if (code == 200)
+            {
+                SessionLogResponse response = JsonUtility.FromJson<SessionLogResponse>(body);
+                activeSessionID = response.session_id;
+                SimulationManager.Instance.AssignStepSessionID(response.steps);
+                updateRequest.session_id = response.session_id;
+                ResetElapsedTime();
+                execution.Invoke();
+                return;
+            }
+
+            if (code == 429)
+            {
+                SessionCooldownResponse cd = null;
+                try { cd = JsonUtility.FromJson<SessionCooldownResponse>(body); } catch { }
+
+                if (cd?.cooldown != null) CooldownState.Store(cd.cooldown);   // freshest numbers
+
+                // UTC -> local. If next_available_at is missing, fall back to the server's own ms count.
+                DateTimeOffset? unlockLocal = CooldownTime.ParseUtcToLocal(cd?.next_available_at);
+                if (unlockLocal == null && cd != null && cd.cooldown_remaining_ms > 0)
+                    unlockLocal = DateTimeOffset.Now.AddMilliseconds(cd.cooldown_remaining_ms);
+
+                cooldownPanel.Show(cd?.message, cd?.cooldown_rule, unlockLocal,
+                    onOk: () => SimulationManager.Instance.setModeUI.SetActive(true),
+                    onHome: () => SimulationManager.Instance.ReturnToHome());
+                return;
+            }
+
+            // Anything else: existing behaviour - error flash, then back to the mode panel.
+            StartCoroutine(ScaleupAndDown());
+            SimulationManager.Instance.setModeUI.SetActive(true);
+        }));
     }
 
     public void UpdateSession(StepUpdate updateData)
@@ -141,10 +160,7 @@ public class SessionManager : MonoBehaviour
     IEnumerator DelayScaleup()
     {
         yield return new WaitForSeconds(2f);
-        if (SimulationManager.Instance.setModeUI != null)
-        {
-            SimulationManager.Instance.setModeUI.SetActive(true);
-        }
+        SimulationManager.Instance.setModeUI.SetActive(true);
     }
 
     IEnumerator ScaleupAndDown(float delayTime=2f)
@@ -167,7 +183,7 @@ public class SessionRequest
     public string type;
     public DeviceLog device_log;
     public List<Step> steps=new();
-    public int max_score;
+    public float max_score;
 }
 
 [Serializable]

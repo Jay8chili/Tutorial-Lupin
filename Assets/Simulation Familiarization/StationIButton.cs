@@ -26,6 +26,19 @@ public class StationIButton : MonoBehaviour
     private void Awake()
     {
         _collider = GetComponent<Collider>();
+
+        // Touch-press support, same as every other button in the project: a finger
+        // (tagged "IndexFinger") holding on the collider fires OnClick. Ray clicks via
+        // IButtonRaycaster still work alongside this.
+        var button = GetComponent<CustomButton>();
+        if (button == null && _collider != null)
+            button = gameObject.AddComponent<CustomButton>();
+        if (button != null)
+        {
+            if (button.OnButtonClicked == null) button.OnButtonClicked = new UnityEvent();
+            button.OnButtonClicked.AddListener(OnClick);
+        }
+
         SetVisible(false);
     }
 

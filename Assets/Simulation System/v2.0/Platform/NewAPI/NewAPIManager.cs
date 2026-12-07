@@ -103,7 +103,26 @@ public class NewAPIManager : MonoBehaviour
 
         ProcessResponse(uwr, url, callback);
     }
+    public IEnumerator PostWebRequestWithStatus(string url, string jsonString, Action<long, string> callback, bool is_auth_required = true)
+    {
+        using UnityWebRequest uwr = new(url, UnityWebRequest.kHttpVerbPOST);
+        uwr.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(jsonString));
+        uwr.downloadHandler = new DownloadHandlerBuffer();
+        uwr.SetRequestHeader("Content-Type", "application/json");
+        if (is_auth_required)
+        {
+            uwr.SetRequestHeader("Authorization", "Bearer " + userAuthToken);
+            uwr.SetRequestHeader("org_id", orgId);
+        }
 
+        yield return uwr.SendWebRequest();
+
+        long code = uwr.responseCode;           // 0 = no connection
+        if (code != 200 && code != 429)
+            CheckResponseCode(url, code);       // keep the existing toasts for real errors
+
+        callback?.Invoke(code, uwr.downloadHandler?.text);
+    }
     private void ProcessResponse(UnityWebRequest uwr, string url, Action<string> callback)
     {
         if (uwr.result == UnityWebRequest.Result.ConnectionError || uwr.result == UnityWebRequest.Result.ProtocolError)

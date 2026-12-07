@@ -1,0 +1,70 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: FrostedGlass_Brand
+  m_Shader: {fileID: 4800000, guid: 63899f2bc8e6ae841b51b79b8843f801, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _MainTex:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _BlurAmount: 0.09
+    - _BrightBoost: 0
+    - _BrightThreshold: 0
+    - _Brightness: 1.3
+    - _ColorMask: 15
+    - _CornerRadius: 36
+    - _EdgeGlowIntensity: 4
+    - _EdgeGlowWidth: 0.001
+    - _FrostAmount: 0.22
+    - _FrostScale: 1
+    - _FrostStrength: 0
+    - _GradientAngle: 135
+    - _GradientOffset: 0
+    - _GradientScale: 0.1
+    - _NoiseScale: 140
+    - _Opacity: 1
+    - _Saturation: 0
+    - _SheenIntensity: 0.25
+    - _SheenPosition: 0.68
+    - _SheenWidth: 0.35
+    - _Stencil: 0
+    - _StencilComp: 8
+    - _StencilOp: 0
+    - _StencilReadMask: 255
+    - _StencilWriteMask: 255
+    - _UseGradient: 0
+    - _UseUIAlphaClip: 0
+    m_Colors:
+    - _Color: {r: 1, g: 1, b: 1, a: 1}
+    - _ColorBottom: {r: 0.101960726, g: 0.101960726, b: 0.094117574, a: 0.9607843}
+    - _ColorTop: {r: 0.101960756, g: 0.101960756, b: 0.094117604, a: 1}
+    - _EdgeGlowColor: {r: 0.01886791, g: 0.01886791, b: 0.01886791, a: 1}
+    - _GradientColorA: {r: 0, g: 0, b: 0, a: 0.7}
+    - _GradientColorB: {r: 0.059999965, g: 0.10999996, b: 0.15999997, a: 0.4}
+    - _SheenColor: {r: 0.29999998, g: 0.29999998, b: 0.27999997, a: 0}
+    - _Size: {r: 150, g: 150, b: 0, a: 0}
+    - _Tint: {r: 0, g: 0, b: 0, a: 0}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

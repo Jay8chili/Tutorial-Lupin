@@ -33,4 +33,8 @@ public class PartStepData : MonoBehaviour
 
     [Tooltip("Video clip to play for this step. Leave empty if no video.")]
     public VideoClip videoClip;
+
+    [Tooltip("Optional. When set, the part can be grabbed while this step is active. " +
+             "Grabbing does not block progression. Assigned automatically by the wizard.")]
+    public GrabInteraction grabInteraction;
 }

@@ -232,6 +232,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Progress
   displayMode: 0
   progressText: {fileID: 0}
+  progressTextUni: {fileID: 0}
 --- !u!114 &7877465120622149735
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -381,6 +382,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Progress
   displayMode: 0
   progressText: {fileID: 0}
+  progressTextUni: {fileID: 0}
 --- !u!222 &1627548422640224923
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -839,6 +841,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Progress
   displayMode: 0
   progressText: {fileID: 0}
+  progressTextUni: {fileID: 0}
 --- !u!222 &505502174768544723
 CanvasRenderer:
   m_ObjectHideFlags: 0
@@ -1206,6 +1209,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PromptInteraction
   promptPanel: {fileID: 0}
   promptText: {fileID: 9188147997973898575}
+  promptTextUni: {fileID: 0}
 --- !u!114 &1071810573966447488
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1292,10 +1296,12 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 86d35689be504394fa9520f5eabe95fb, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FamiliarizationUIPanel
-  nameLabel: {fileID: 7791021950872266423}
-  descriptionLabel: {fileID: 1652729447233183007}
+  nameLabel: {fileID: 0}
+  descriptionLabel: {fileID: 0}
+  nameLabelTMP: {fileID: 7791021950872266423}
+  descriptionLabelTMP: {fileID: 1652729447233183007}
   showDescriptionUI: 1
-  showVideoUI: 1
+  showVideoUI: 0
   descriptionPanelGO: {fileID: 7720949588342295565}
   videoPanelGO: {fileID: 3771612416633234410}
 --- !u!1 &6953781740786240080
@@ -1959,6 +1965,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Progress
   displayMode: 0
   progressText: {fileID: 0}
+  progressTextUni: {fileID: 0}
 --- !u!114 &5541944511715676387
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2208,6 +2215,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::PromptInteraction
   promptPanel: {fileID: 0}
   promptText: {fileID: 1652729447233183007}
+  promptTextUni: {fileID: 0}
 --- !u!114 &1248525091687870977
 MonoBehaviour:
   m_ObjectHideFlags: 0

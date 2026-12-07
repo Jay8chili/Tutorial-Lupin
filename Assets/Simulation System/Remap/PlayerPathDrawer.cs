@@ -44,6 +44,7 @@ public class PlayerPathDrawer : MonoBehaviour
         {
             _nextRefreshTime = 0f;
             RefreshPath();
+            Debug.Log("Refreshing Path");
         }
         else
         {
@@ -90,6 +91,8 @@ public class PlayerPathDrawer : MonoBehaviour
         {
             _lineRenderer.positionCount = path.Count;
             _lineRenderer.SetPositions(path.ToArray());
+            Debug.Log("Setting Path");
+
         }
         else
         {

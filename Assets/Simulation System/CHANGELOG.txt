@@ -1,5 +1,540 @@
 ========================================================================
  SIMULATION SYSTEM - CHANGELOG
+ Version 2.1.22
+========================================================================
+
+SESSION COOLDOWN (new)
+------------------------------------------------------------------------
+- Get Modules now requests `&include_cooldown=1` and returns
+  `{ cooldown, modules }` instead of a bare array. ContentManager.
+  ProcessModules accepts both shapes and stores the cooldown block.
+- New data classes (ContentManager.cs): CooldownRule, CooldownInfo,
+  ModulesResponse, and SessionCooldownResponse for the 429 body.
+  Timestamps stay strings - JsonUtility cannot deserialize DateTime.
+- CooldownTime (new): ParseUtcToLocal converts the API's ISO-8601 UTC
+  times ("...Z") to an offset-aware local DateTimeOffset; RemainingUntil
+  measures against the headset's local clock (DST-safe); FormatRemaining
+  ("3h 50m 12s") and FormatLocal (time today, date + time otherwise).
+- CooldownState (new): latest cooldown plus each rule's local unlock
+  time. Assessment is gated on the LATER of `assessment` and
+  `reassessment` (both must be unlocked). `is_locked: false` or
+  `unlock_at: null` = unlocked. Remaining time is always recomputed from
+  the unlock time. Warns when the device clock and the server's
+  remaining_seconds disagree by more than 60 s.
+- NewAPIManager.PostWebRequestWithStatus (new) returns status code and
+  body. The existing PostWebRequest only calls back on a 200, so a 429
+  and its body never reached the caller. Other non-200 codes keep the
+  existing toasts.
+- SessionManager.CreateSession now branches on the result:
+  - 200: session starts as before.
+  - 429: stores the fresh cooldown, converts next_available_at to local
+    time (falls back to cooldown_remaining_ms), shows the cooldown
+    panel. No session is created; the simulation does not start.
+  - anything else: existing error flash, then the mode panel again.
+  DelayScaleup is stopped in every branch - it used to re-show the mode
+  panel after 2 s whatever the outcome, even mid-request.
+- CooldownErrorPanel (new) + CoolDownPanel prefab under API-Manager/
+  Session-Manager (DontDestroyOnLoad, so it is present in every bundle
+  scene without a rebuild). Shows a per-rule message (keys
+  Cooldown_Guided / Cooldown_AssessmentAfterGuided /
+  Cooldown_Reassessment, falling back to the server message), the local
+  "Available at" time and a live countdown; OK returns to the mode
+  panel, Return Home goes home.
+- Mode buttons are deliberately NOT greyed out for cooldown: a mode in
+  cooldown stays pressable, the server refuses it (429) and the panel
+  explains why and when it unlocks.
+
+MODE PANEL
+------------------------------------------------------------------------
+- All mode buttons (Guided / Assessment / Free Roam) are locked for 2 s
+  after the mode panel appears - collider off, dimmed via CanvasGroup -
+  so a hand already near the panel cannot pick a mode by accident.
+  SimulationManager.LateUpdate watches setModeUI, so every way the panel
+  is shown is covered and existing bundles get it without a rebuild.
+  Realtime wait; authored alphas recorded once and restored.
+  Inspector: Mode Buttons Lock Seconds (2), Locked Alpha (0.4).
+
+SIMULATION CARDS
+------------------------------------------------------------------------
+- Get Simulations' `attempts` block is read (Attempts class).
+  DataContainer.SetDetailsForSim fills two new panels per card:
+  - label field: "Guided Completed" / "Assessment Passed" (translated
+    by source text);
+  - Check Panel/Text (TMP): `completed/required`, e.g. "0/3";
+  - CheckMark: shown only when completed >= required;
+  - Check Panel colour: authored green when reached, red (Not Reached
+    Color, keeping the authored alpha) when not.
+  Required counts come from the API, never the app. The card button
+  still turns green when `is_completed`.
+- Module cards share the prefab; SetDetails hides both panels.
+- Check Panel images are resolved from each CheckMark's parent if left
+  unassigned, and their authored colours are recorded on first use
+  rather than in Awake - a card built under an inactive parent runs
+  Awake only after it has been coloured.
+- ModulePrefabNew: Guided Panel / Assessment Passed were stretch-
+  anchored on a card whose height is only set at runtime, so they grew
+  to the full card height (tall green bars). Now centre-anchored with a
+  fixed height. AssessmentPassed label font 36 -> 20 (it wrapped).
+- One "[DataContainer] '<card>' attempts: ..." log line per card.
+
+OTHER
+------------------------------------------------------------------------
+- TextCompat.SetText no longer touches LocalizationManager.Instance in
+  edit mode (the getter spawned a [LocalizationManager] into the scene
+  from editor wizards). Added TextCompat.GetPreferredWidth/Height.
+- TextCompat.EnableAutoSize reverted to the earlier behaviour (the
+  2.1.21 "leave already-auto-sized labels untouched" early return is
+  removed).
+- AlertEffect: StartAlertForSim / FinishAlertForSim - looping, half-
+  intensity vignette and audio until stopped.
+- SimulationStepWizard: grab building extracted into static
+  BuildGrabInteraction(...) so other wizards can reuse it.
+
+KNOWN / OPEN
+------------------------------------------------------------------------
+- Free Roam (SetMode(2)) still creates its session as "Guided": while
+  Guided is in cooldown the server can refuse Familiarization, and a
+  completed run counts as a guided attempt and restarts the cooldown.
+- session-start sends `type` "Guided"/"Assessment"; the API document
+  lists lowercase. A case-sensitive server would answer 400 before the
+  cooldown check (generic error instead of the cooldown panel).
+- ContentManager passes `sim.attempts.*` without a null check; the API
+  returns `attempts: null` when user_id is missing.
+- Cooldown panel labels (title, Home/OK) have no LocalizedText yet; the
+  Cooldown_* keys and "Guided Completed" / "Assessment Passed" still
+  need adding to LocalizationTable.
+
+ALSO IN 2.1.21 (shipped in that commit, not logged there)
+------------------------------------------------------------------------
+- Language list request failures (no connection, timeout, 4xx/5xx) no
+  longer leave an empty language panel: GetAllLanguages runs through
+  FetchLanguages and falls back to the default language when no
+  response arrives. A missing LanguageSelector, or one with no button
+  prefab/container, also falls back to the default
+  (LanguageSelector.RaiseLanguageChosen keeps auto-login working).
+- InteractionAssessmentConfig.onHintClicked UnityEvent (drawn in the
+  editor), invoked for the active interaction on a manual hint press.
+- After a hint, the grab highlight is no longer re-lit on an object the
+  player is holding (grab steps and every object in a detect step's
+  ObjectsToBeDetectedList).
+
+========================================================================
+ SIMULATION SYSTEM - CHANGELOG
+ Version 2.1.21
+========================================================================
+
+LANGUAGE-GATED SIMULATION STARTUP
+------------------------------------------------------------------------
+- SimulationLocalizationInjector raises a new static event,
+  AllStatesLanguagesAssigned, once every state has its translated text
+  and audio. SimulationManager.Start waits on it before showing the
+  intro / Guided-Assessment mode panel / starting the run, so the first
+  thing the player sees is already in the chosen language and a fast
+  mode-button press can no longer start the run in English.
+- The event is raised from a `finally`, so it fires exactly once on
+  EVERY exit path - success, no bundle code, no pack, unparseable JSON,
+  no LocalizationObjectRegistry. The injector coroutine also yields one
+  frame before starting, because StartCoroutine runs the first segment
+  synchronously inside SimulationManager.Start - before Start has
+  subscribed - so a fast early exit could otherwise fire the event with
+  nobody listening.
+- One bad pack entry no longer kills the whole injection. All text for
+  an entry (state prompts, generic label, nested UIInteractions) moved
+  into InjectEntryText(), which is yield-free and runs under try/catch;
+  the audio yields stay in the loop outside it. Previously a single
+  exception abandoned the iterator (a faulted coroutine's `finally`
+  never runs), so AllStatesLanguagesAssigned never fired and the mode
+  panel never appeared. A failing entry now logs "Entry 'NN' failed and
+  was skipped" and the rest still inject.
+
+FIXES
+------------------------------------------------------------------------
+- Guided/Assessment mode panel missing after changing the language and
+  returning to a simulation. Two causes in SimulationManager.Start:
+  - It subscribed to AllStatesLanguagesAssigned whenever
+    `LocalizationManager.Instance` was truthy - which is always (its
+    getter creates one). But the injector is only created for a
+    non-default language, so in English nothing ever raised the event
+    and the panel/intro/start waited forever. Now keyed on
+    `!ByPassSimulationApiLogs && !IsDefaultLanguage`, the same condition
+    that creates the injector; otherwise the handler runs directly.
+  - The event is static and outlives the scene. Every return-home-and-
+    relaunch left the previous (destroyed) manager's handler attached;
+    the next launch fired that dead handler first, which threw on its
+    destroyed setModeUI and could stop the live handler from running.
+    Handlers (ShowSetMode / ShowIntro / StartSimulationAfterLanguage
+    IsInected) now unsubscribe themselves on first run, and OnDestroy
+    unsubscribes all three.
+- Safety net for the above: after subscribing, SimulationManager starts
+  LanguageReadyFallback (10 s, realtime). If the event has not arrived -
+  pack still downloading (the injector's in-flight wait is up to 90 s),
+  or anything unforeseen - it logs "Language pack not ready after 10s -
+  continuing with authored content" and runs the handler itself. A
+  `_languageHandled` flag makes whichever arrives second a no-op. If
+  the pack lands after the fallback, the injector still writes its text
+  and audio into the states, so later steps come up translated.
+- Session max_score over-reported by one (66.0 computed, 67 sent). The
+  per-step shares (0.3 / 0.4 / 0.5 ...) are summed as floats, so 107
+  states land a hair above the integer (66.000004), and
+  SessionManager.CreateSession rounded with Mathf.Ceil. Now Mathf.Round.
+- Hint while holding the current step's own grab object: OnHintClicked
+  now distinguishes a GrabInteraction step. If the held object IS the
+  step's interaction it is ForceUngrab()'d (stays where it is, flags to
+  be restored on resume); any other held object is still released and
+  returned via OnPinchCanceledDuringHint.
+- After a hint on a teleport-to-player step, the highlight and radial
+  timer are now hidden on EVERY object in the detect step's
+  ObjectsToBeDetectedList (was only [0], via GetComponent<GrabHighlight
+  Controller>), and on the grab step's own radial UI - both were left
+  showing on the object in hand.
+- Removed the "[SimulationManager] Pinch detector not false" debug log
+  in OnHintClicked; it dereferenced the right controller's currentGrab
+  and threw when only the left hand was holding something.
+
+========================================================================
+ SIMULATION SYSTEM - CHANGELOG
+ Version 2.1.20
+========================================================================
+
+RETURN TO HOME: XR SESSION, LANGUAGE AND PANEL FLOW
+------------------------------------------------------------------------
+- Controllers/hands vanished on VIVE after returning to the main scene.
+  Root cause: the main scene reloads with LoadSceneMode.Single, so a
+  second SceneHandler (with its child AR Session) is created while the
+  first, DontDestroyOnLoad one is still alive. Destroying the duplicate
+  ran ARSession.OnDisable -> SubsystemLifecycleManager.OnDisable ->
+  subsystem.Stop(), and on OpenXR the XRSessionSubsystem IS the session:
+  stopping it walked the runtime to STOPPING/IDLE and removed every HMD
+  and controller Input System device. The VIVE runtime parks in READY
+  until the app is paused/resumed (the power-button "fix"), whereas
+  Oculus Link auto-resumes, which is why it only showed on VIVE.
+  SceneHandler now detects the duplicate in Awake, and in Start clears
+  the private `subsystem` backing field on every SubsystemLifecycle
+  Manager-derived child by reflection BEFORE destroying itself, so the
+  shared session is never touched.
+- PlatformGameManager gained a recovery path for the same symptom:
+  EnsureXRSessionAlive() runs after the home scene loads and, if no HMD
+  device is present after a short grace, blacks out the camera and
+  cycles XRGeneralSettings.Manager (StopSubsystems / DeinitializeLoader /
+  InitializeLoader / StartSubsystems). A subsystem-only restart was
+  tried first and does not re-begin the session. Kept as a safety net
+  behind the SceneHandler fix; it is the source of the brief VIVE home
+  overlay if it ever fires.
+- SwitchToHome() is guarded against double invocation (it was being
+  reached twice, loading the home scene twice) and, once the load
+  completes, re-enables every InputActionManager, refreshes the language
+  list, re-applies the current language immediately and once more a
+  second later (ReapplyLanguageAfterDelay), and logs an [XRState]
+  device snapshot. The [XRState] / LogXRState diagnostics are still in
+  place - strip once a VIVE return without a headset doff is confirmed.
+- The language panel comes first on return: NewLoginManager tracks
+  LanguageSelector.LanguageChosen and only auto-logins once a language
+  has been picked, so the home and pairing panels no longer stack under
+  the picker for a second. The login panel is hidden via a CanvasGroup
+  (alpha 0, non-interactable) rather than SetActive(false) because
+  NewLoginManager itself lives on that panel and its Start/auto-login
+  would never run otherwise.
+- Auto-login after return no longer waits ~5 s: AutoLogin() is
+  idempotent and fires straight from SetPlatformName when already
+  logged in; the animated login page path is only taken when not.
+- DeviceManager skips the network re-validate when a device id is
+  already known (OnValidateSuccess fires directly), removing the
+  pairing "link" panel flash on return.
+
+LANGUAGE PICKER
+------------------------------------------------------------------------
+- LanguageListLoader now calls the GetLanguages endpoint (was
+  GetLeaderboard, which threw "JSON must represent an object type").
+  TryParseLanguageList wraps a bare top-level array (JsonUtility cannot
+  parse one), is try/catch guarded, and warns rather than fails on an
+  empty list. LanguageListResponse is a struct, so it is checked via
+  default rather than null.
+- LocalizationManager.RefreshLanguageList prefers the scene's
+  LanguageListLoader only if it isActiveAndEnabled (the one in the main
+  scene is disabled with no selector) and otherwise uses
+  GetAllLanguages(); PopulateLanguages re-resolves the selector at call
+  time. Added ReapplyCurrentLanguage() which rebuilds from the table and
+  raises OnLanguageChanged.
+- LanguageSelector: Build() places the default language first and only
+  offers a choice when any non-default code is present; an empty or
+  default-only list calls UseDefaultOnly() (clears buttons, selects the
+  default). The previously chosen language is auto-selected on rebuild
+  via RefreshSelectedStates(). New static LanguageChosen event.
+- LanguageButton.SetSelected only toggles selectedIndicator - it no
+  longer changes interactable, which had left the unselected button
+  disabled. Awake warns and nulls selectedIndicator when it is
+  mis-assigned to the button's own root (Language.prefab does this -
+  the second button was disappearing entirely). Label raycastTarget is
+  set false on Setup.
+
+PER-SIMULATION LANGUAGE PACK
+------------------------------------------------------------------------
+- Injected text was wrong everywhere after a re-export: the extracted
+  pack on device was stale and File.Exists treated it as a cache hit.
+  LocalizationDownloader now writes a `.source` stamp keyed on the zip
+  URL and clears the extract directory before re-extracting when it
+  differs. Existing devices need their simlang_* folders cleared once.
+- Pack download race on device: the bundle scene was up before the zip
+  had arrived, so the injector reported "No pre-fetched pack" and ran
+  English. LocalizationDownloader tracks in-flight packs
+  (IsSimulationPackInFlight) and SimulationLocalizationInjector waits
+  on that (up to 90 s) before giving up - zero wait when the pack is
+  already local. ContentManager also prefetches the pack when a card
+  with an existing local bundle is built, so a Launch normally finds it
+  on disk. Launch itself still does not block on the download.
+- Injector: audio is skipped for disabled steps (SimulationManager only
+  runs activeInHierarchy states); streamAudio forced false on the audio
+  request (a streamed clip goes silent once its request is disposed);
+  injected labels get shrink-only auto-size via TextCompat.
+  EnableAutoSize (authored size as ceiling, minFontSizeRatio floor).
+  verboseInjectionLog is ON for diagnosis - it prints id -> object ->
+  was/now for every entry; turn it off once verified.
+- TextCompat.EnableAutoSize added for UniText and TMP_Text (TMP re-reads
+  fontSizeMax when auto-size is already on, so repeated calls never
+  ratchet the size down).
+
+ASSESSMENT / HINT
+------------------------------------------------------------------------
+- Pressing hint mid-interaction did not pause the simulation.
+  canInteract=false only blocks NEW input; an interaction already in
+  progress kept its InteractionTimer coroutine counting and completed
+  during the prompt. Interactions gained OnSimulationPaused() (default:
+  suspend an engaged interaction so its timer stops) and
+  OnSimulationResumed(); SimulationManager.PauseSimulation calls the
+  former BEFORE clearing canInteract (Gaze's suspend is gated on it),
+  ResumeSimulation calls the latter after restoring it. Gaze also drops
+  its HasGazeStarted latch so re-looking restarts the timer; Idle
+  freezes elapsed time and resumes it, since nothing re-engages a wait
+  step.
+- OnHintClicked and AutoTakeHint call PauseSimulation() explicitly
+  instead of TogglePause(): a panel interrupt may already have paused,
+  and the toggle then RESUMED. AutoTakeHint additionally pauses before
+  ShowHintPrompt (it toggled after, so it always ended up running).
+- Hint scoping: HidePromptAfter only resumes/teleports/re-enables
+  visuals for the state the hint was taken on (if the step advanced
+  during the hint audio it was pausing the NEXT step and lighting its
+  detect zone), and uses ResumeSimulation rather than TogglePause.
+- During a hint the player can no longer grab or detect: PauseSimulation
+  also snapshots and disables the GrabInteractions listed in a detect
+  step's ObjectsToBeDetectedList (they are not in listOfInteractions),
+  and a held object is released and returned to its origin
+  (GrabInteraction.OnPinchCanceledDuringHint) so it comes back after
+  the prompt.
+- First hint on a step did not deduct: SimulationState called
+  EvaluateStateInteractions before AssessmentManager.BeginState, so no
+  interaction record existed yet. Order swapped.
+- MissingReferenceException on a destroyed SimulationState: the static
+  AssistantManager.PromptCompleted / TeleportManager.TeleportCompleted
+  subscriptions leaked across the scene swap. Unsubscribed in
+  OnDisable; OnPromptDone guards on the state still being alive.
+- AssessmentManager.FindInteractionRecord warns on detached/missing
+  records instead of failing silently.
+- AssessmentControllerEditor now draws the OnAssessmentStart /
+  OnAssessmentEnd UnityEvents in an "Events" section (the fields
+  existed on AssessmentController but the custom inspector never showed
+  them). Nothing invokes them yet.
+- Score 2.8 -> 3: confirmed the client posts 0.8 for the step; the
+  server rounds Summary.total_score to an int. Left as int client-side.
+  SessionManager still truncates max_score with (int) - flagged, not
+  changed.
+
+MAIN SCENE / INPUT
+------------------------------------------------------------------------
+- The device-pairing Register button did nothing from mouse or
+  controller. LightSide.UniText implements IPointerClickHandler but not
+  IPointerDownHandler, and XRI's UIInputModule only fires a click when
+  the press target and the click handler are the same object - the
+  label swallowed every click aimed at the Button behind it.
+  PlatformGameManager.DisableLabelRaycastsUnderSelectables() sets
+  raycastTarget=false on every UniText under a Selectable at startup
+  and on each scene load. Untick Raycast Target on those labels in the
+  assets to make it permanent.
+- Pairing input field text was invisible until moved toward the player:
+  its Text RectTransform sat at local z=-47 in the world-space canvas.
+  Reset to 0 in MainScene_MixedRelality.
+- DeviceManager null-guards NewAPIManager.Instance and logs when the
+  Register button is wired and clicked.
+
+========================================================================
+ SIMULATION SYSTEM - CHANGELOG
+ Version 2.1.19
+========================================================================
+
+PER-SIMULATION LANGUAGE PACKS (new)
+------------------------------------------------------------------------
+- GetSimulations() now returns lang_asset_path (URL to a per-simulation
+  localization ZIP) and lang_asset_code (the language that ZIP targets);
+  both added to the Simulation class so JsonUtility picks them up.
+- LocalizationDownloader gained DownloadSimulationLanguageAsset() -
+  downloads and unzips a simulation's pack to
+  persistentDataPath/simlang_{bundleCode}_{languageCode}/, reusing the
+  existing ExtractZip/SafeDelete helpers and the same cache-hit rule as
+  the global pack. It deliberately does NOT touch LocalizationManager:
+  that single global slot stays reserved for the platform UI's own
+  LocalizedText content, so pre-fetching a simulation's pack can never
+  retranslate the browsing screen underneath the user.
+- ContentManager pre-fetches the pack on the Download click (alongside
+  the bundle) and ensures it is cached on the Launch click. Both call
+  sites are guarded on lang_asset_code matching the active language, and
+  null-guarded on LocalizationDownloader.Instance - localization is
+  strictly optional and must never block a bundle from launching.
+- LocalizationDownloader is now a singleton and DontDestroyOnLoad: its
+  download coroutine starts before the bundle's LoadSceneMode.Single
+  swap, which would otherwise destroy it mid-flight and silently drop
+  the pack.
+- AssetBundleManager exposes CurrentBundleCode (set in LoadAssetBundle)
+  so code running inside the loaded bundle scene can find its own
+  pack on disk without ContentManager having to pass it through.
+- SimulationManager.Start() now auto-attaches SimulationLocalizationInjector
+  and calls CaptureAndInject() once the state list is built - previously
+  the injector existed but was never invoked from anywhere. Skipped
+  entirely when the active language is the authored one.
+
+LOCALIZATION BY OBJECT REGISTRY (replaces name-derived keys)
+------------------------------------------------------------------------
+- The simulation pack is now addressed by stable per-object ids rather
+  than keys derived from GameObject names. Name-derived keys broke in
+  two ways: audio keys were exported off the step number ("1_PromptAudio")
+  while text keys used the full state name ("1_Check and ensure..._
+  PromptText"), so audio never resolved; and any rename silently
+  orphaned a translation.
+- Added LocalizationObjectRegistry - a per-scene component mapping a
+  short id ("01", "02", ...) to a specific GameObject. It stores a
+  serialized List<Entry> (Unity cannot serialize a Dictionary) and
+  builds a Dictionary lookup in Awake. A serialized object reference
+  survives scene -> build -> AssetBundle -> runtime load unmodified,
+  unlike GlobalObjectId or GetInstanceID(): the former is UnityEditor-
+  only and cannot even be computed at runtime, the latter is reassigned
+  every load. Not DontDestroyOnLoad - it is scene-local and rebuilt per
+  bundle.
+- Added SimulationLocalizationData - the shared JSON DTOs
+  (SimulationLocalizationRoot / Body / GameObjectLocalizationEntry /
+  UIInteractionLocalizationEntry) matching the nested
+  localization_json.GameObjects[] schema. Public fields, not
+  auto-properties: JsonUtility silently ignores properties and would
+  return an all-null object with no error.
+- SimulationLocalizationInjector rewritten and made self-contained: it
+  reads its own bundle's extracted localization.json directly, resolves
+  each Object_GUID through the registry, writes prompt/pre/post text
+  onto SimulationState, loads AudioFile/PrePromptAudioFile/
+  PostPromptAudioFile clips itself from the pack's Audio/ folder, and
+  walks the nested UIInteractions. Untranslated fields are left as
+  authored, so a missing or partial pack never blanks anything.
+- SceneToSpanishJson (authoring project) rewritten to match: it
+  find-or-creates the registry, assigns ids on Scan (reusing existing
+  ids so a re-scan never renumbers work already sent for translation),
+  exports the nested schema, and maps each recorded audio file to a
+  (state id, prompt variant) pair rather than a key string.
+- Both new runtime scripts carry hand-written .meta files with GUIDs
+  matched across the platform and authoring projects - a bundle built
+  in one must resolve the same script in the other.
+
+RETURN TO HOME FROM A BUNDLE SCENE (new)
+------------------------------------------------------------------------
+- SimulationManager gained ReturnToHome() (public, so it can also be
+  driven from an Inspector UnityEvent or any other script), which calls
+  PlatformGameManager.TriggerOnReturn() - that manager is
+  DontDestroyOnLoad and already owns the home-scene load, so it is still
+  alive after the bundle's LoadSceneMode.Single swap. Guarded for its
+  absence, which is the normal case when play-testing a bundle scene
+  outside the platform app.
+- The Simulation Complete panel's button is wired up at runtime, since
+  the panel lives inside the AssetBundle scene and nothing in the
+  platform project can reference it at author time. Wiring happens when
+  the panel is shown (not in Start) so it survives the panel being
+  swapped or re-instantiated, and de-duplicates its listener because
+  MoveToState can reach the completion branch more than once across a
+  restart.
+- Handles either button type - CustomButton (the VR touch/hold button
+  used through most of the simulation UI) or UnityEngine.UI.Button.
+  Auto-finds the first one under simulationCompletedPanel; the optional
+  returnToHomeButton field only needs assigning if that panel has more
+  than one button and the wrong one gets picked. Requires no changes to
+  already-built bundles.
+
+FIXES
+------------------------------------------------------------------------
+- Gaze interactions in Assessment mode showed no timer on the first
+  attempt, only appearing after looking away and back. GazeInteraction.
+  StartInteraction starts its raycast coroutine, whose first iteration
+  runs synchronously (its only yield sits at the end of the loop body) -
+  so if the player was already looking at the target it fired
+  OnInteractionStart (and RadialUI.Show) before SimulationState.
+  RunSequence reached DisableVisualsAfterStart, which then hid a timer
+  that was actively counting. Added Interactions.IsEngaged (public
+  IsStarted || IsOngoing - the state flags themselves are protected) and
+  guarded AssessmentManager's radial hide on it. Highlight/outline/
+  renderer hiding is unchanged: those are location hints, the radial is
+  live feedback.
+- UIInteraction localization only ever reached scene-authored panels.
+  A UIInteraction has two independent text sources - the uiText/
+  uiTextUni label, and the plain `content` string that bot-handled mode
+  passes to AssistantManager.TriggerBotUI without ever reading the
+  label. The injector now writes both, and the exporter now emits rows
+  for bot-handled interactions (which previously could not even be
+  translated, since nothing carried their text into the JSON).
+- Clicking a simulation card could fail with "Unable to open archive
+  file:" and an empty bundle name. ContentManager tracked Launch vs
+  Download in a single downloadStatus field shared by every card and
+  assigned inside the list-building loop, so all cards read whatever the
+  LAST simulation set - clicking a never-downloaded card took the Launch
+  path and called LoadAssetBundle(""). It also flipped to Launch the
+  instant a download STARTED rather than when it finished. Status is now
+  derived per-card from that card's own local bundle path; the enum and
+  field are gone.
+- AssetBundleManager.LoadAssetBundle now rejects an empty path up front
+  with a clear message, and closes the progress bar on both failure
+  paths. Previously a failed load left IsProgressBarAvailable() true
+  forever, so every later card click silently showed "please wait" and
+  nothing could launch again for the rest of the session.
+- Audio files were skipped entirely when building a pack:
+  ResolveStateRegistryId matched the audio file's step token ("1")
+  exactly against the state's full GameObject name ("1_Check and
+  ensure..."), which never matches. It now falls back to the state whose
+  name starts with "{step}_".
+- SimulationLocalizationInjector called .Text (UniText) on a TMP_Text-
+  typed field, which does not compile - the file had been written
+  assuming UIInteraction.uiText was already a UniText. Routed through
+  TextCompat.
+
+LOCALIZATION MANAGER LOOKUPS
+------------------------------------------------------------------------
+- Added TryGetText(key, out value) and HasKey(key) for callers that need
+  to know whether a translation actually exists rather than silently
+  receiving a fallback, plus a single-argument GetText(key) overload
+  returning null on a miss. GetText(key, fallback) now routes through
+  TryGetText so there is one lookup implementation.
+- TryGetText now falls back to reading the LocalizationTable asset
+  directly when the loaded runtime package has no answer. Nothing loads
+  a package for the DEFAULT language - there is nothing to download,
+  the scene is already authored in it - so currentPackage is empty until
+  a non-default language is selected, and keys that genuinely exist in
+  the table were reported missing. Added a serialized `table` field for
+  this (assign it on the LocalizationManager component).
+- Added TryGetAudio(key, out clip) mirroring TryGetText, and
+  GetTextBySource(sourceText) which resolves a translation from its
+  authored English string via the table's sourceText column.
+
+UNITEXT / TMP DUAL SUPPORT
+------------------------------------------------------------------------
+- Added SimulationSystem.V02.Utility.TextCompat - SetText / GetText /
+  SetColor / HasTarget / ResolveUniText, with UniText always winning
+  when both are assigned.
+- ~18 scripts across the Simulation System and Platform/NewAPI UI
+  (AssistantManager, SimulationState, UIInteraction, Progress,
+  PromptInteraction, ProximityGrabUI, Card, LoginManager,
+  SimulationDownloadProgress, and the whole NewAPI card/panel set) each
+  gained a parallel UniText field beside its existing TMP_Text field,
+  routed through TextCompat. Existing Inspector wiring is untouched -
+  the UniText field auto-resolves via GetComponent on the same
+  GameObject when left empty, so nothing had to be re-assigned by hand.
+- ThemedText now checks UniText ahead of TMP_Text and legacy Text when
+  applying a theme colour.
+- SimulationStateEditor's live "content -> label" sync and its bot-mode
+  detection now account for the UniText field as well.
+
+========================================================================
+ SIMULATION SYSTEM - CHANGELOG
  Version 2.1.18
 ========================================================================
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.Events;
 
 public class AssessmentController : MonoBehaviour
 {
@@ -30,6 +31,8 @@ public class AssessmentController : MonoBehaviour
     [Tooltip("Per-interaction assessment config. Each step is compulsorily worth 1 mark total — maxScore below is auto-divided evenly across these interactions (see RecalculateInteractionShares) and shouldn't be hand-edited.")]
     public List<InteractionAssessmentConfig> interactionConfigs = new();
 
+    public UnityEvent OnAssessmentStart;
+    public UnityEvent OnAssessmentEnd;
     /// <summary>
     /// Splits the step's compulsory 1 mark evenly across interactionConfigs, rounded down to
     /// 1 decimal place. Whatever remainder that rounding leaves goes entirely to the LAST
@@ -108,4 +111,8 @@ public class InteractionAssessmentConfig
     // Only shown in Inspector when interaction is GrabInteraction — managed by editor script
     public float wrongGrabPenalty = 5f;
     public List<GrabInteraction> wrongGrabs = new();
+
+    [Tooltip("Invoked when the trainee presses the hint button while THIS interaction is the active one. " +
+             "Runs after the simulation has paused and the hint prompt has started.")]
+    public UnityEvent onHintClicked = new();
 }

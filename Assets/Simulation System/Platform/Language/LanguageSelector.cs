@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Events;
 
@@ -34,6 +35,23 @@ public class LanguageSelector : MonoBehaviour
 
 
     public UnityEvent OnLanguageSelected;
+
+    /// <summary>
+    /// Fires when a language is chosen, BEFORE OnLanguageSelected's Inspector
+    /// calls run. Code that needs to know "a language has now been picked" by
+    /// the time those calls execute (NewLoginManager's SetPlatformName is one of
+    /// them) cannot get that from OnLanguageSelected itself - a runtime listener
+    /// added to a UnityEvent runs after all of its persistent calls.
+    /// </summary>
+    public static event Action LanguageChosen;
+
+    /// <summary>
+    /// For LocalizationManager when there is no selector in the scene at all: a language
+    /// was still settled (the default), and listeners such as NewLoginManager's auto-login
+    /// must hear about it. An event can only be raised from inside its own class.
+    /// </summary>
+    public static void RaiseLanguageChosen() => LanguageChosen?.Invoke();
+
     private LanguageButton[] spawnedButtons = Array.Empty<LanguageButton>();
 
     /// <summary>
@@ -44,21 +62,26 @@ public class LanguageSelector : MonoBehaviour
     /// </summary>
     public void Build(LanguageListResponse response)
     {
-        if (response.languages == null || response.languages.Count == 0)
+        // The API is the source of truth for which language the content is
+        // authored in - that is what decides when a download can be skipped.
+        // Set BEFORE the no-choice check below, which needs the default to
+        // compare against.
+        LocalizationManager.Instance.SetDefaultLanguage(response.default_language);
+
+        if (!OffersAChoice(response.languages))
         {
-            Debug.LogWarning("[LanguageSelector] Response contained no languages.");
+            UseDefaultOnly();
             return;
         }
 
         if (buttonPrefab == null || buttonContainer == null)
         {
-            Debug.LogWarning("[LanguageSelector] Prefab or container not assigned.");
+            // Can't offer the choice - fall back to the default rather than leave the
+            // panel up with no buttons and nothing selected.
+            Debug.LogWarning("[LanguageSelector] Prefab or container not assigned - using the default language.");
+            UseDefaultOnly();
             return;
         }
-
-        // The API is the source of truth for which language the content is
-        // authored in - that is what decides when a download can be skipped.
-        LocalizationManager.Instance.SetDefaultLanguage(response.default_language);
 
         ClearButtons();
 
@@ -76,7 +99,56 @@ public class LanguageSelector : MonoBehaviour
             spawnedButtons[i] = instance;
         }
 
-        //RefreshSelectedStates();
+        // Mark the language already in effect. CurrentLanguage is restored from
+        // PlayerPrefs in LocalizationManager.Awake and survives scene loads, so a
+        // freshly rebuilt picker comes up showing the previous selection instead
+        // of looking like nothing is chosen.
+        RefreshSelectedStates();
+    }
+
+    /// <summary>
+    /// True when the list gives the user something to actually pick between:
+    /// at least one language that is not the default. An empty list, or a list
+    /// that is only the default language, is no choice at all.
+    /// </summary>
+    private static bool OffersAChoice(List<string> languages)
+    {
+        if (languages == null) return false;
+
+        string defaultLanguage = LocalizationManager.Instance.DefaultLanguage;
+
+        for (int i = 0; i < languages.Count; i++)
+        {
+            string code = languages[i];
+            if (string.IsNullOrWhiteSpace(code)) continue;
+            if (!string.Equals(code, defaultLanguage, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// No choice to offer, so make the choice: clear the picker and put the app
+    /// in the default language.
+    ///
+    /// Goes through SelectLanguage rather than just hiding the buttons, because
+    /// the user may still be carrying a previous selection (CurrentLanguage is
+    /// restored from PlayerPrefs). If they last chose Spanish and the API now
+    /// offers only English, every label would otherwise stay Spanish with no
+    /// button left to switch it back. SelectLanguage clears the old package and
+    /// raises OnLanguageChanged, so the whole UI snaps to authored text.
+    ///
+    /// Also the right response to a FAILED list fetch: with nothing to choose
+    /// from, the default is the only language the app can guarantee.
+    /// </summary>
+    public void UseDefaultOnly()
+    {
+        ClearButtons();
+
+        string defaultLanguage = LocalizationManager.Instance.DefaultLanguage;
+        Debug.Log($"[LanguageSelector] No language choice available - using default '{defaultLanguage}'.");
+
+        SelectLanguage(defaultLanguage);
     }
 
     private void ClearButtons()
@@ -94,7 +166,9 @@ public class LanguageSelector : MonoBehaviour
 
         // Static text updates on this line, before any download starts.
         LocalizationManager.Instance.SetLanguage(languageCode);
-        //RefreshSelectedStates();
+        RefreshSelectedStates();
+
+        LanguageChosen?.Invoke();
 
         // Default language needs no pack: SetLanguage already cleared the old
         // one, so every label is showing its authored string - which IS the

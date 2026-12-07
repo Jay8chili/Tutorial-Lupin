@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text;
 using LightSide;
+using SimulationSystem.V02.Assistant;
 using SimulationSystem.V02.StateInteractions;
 using SimulationSystem.V02.Utility;
 using TMPro;
@@ -43,7 +44,7 @@ public class SceneToSpanishJson : EditorWindow
 {
     // Backup written to Library/ so Apply is always reversible.
     [Serializable] private class BackupEntry { public string id; public string original; }
-    [Serializable] private class BackupFile  { public BackupEntry[] entries; }
+    [Serializable] private class BackupFile { public BackupEntry[] entries; }
 
     // ---------------------------------------------------------------------
 
@@ -142,8 +143,8 @@ public class SceneToSpanishJson : EditorWindow
                 {
                     switch (field)
                     {
-                        case StateField.PromptText:     return state.promptText;
-                        case StateField.PrePromptText:  return state.prePromptText;
+                        case StateField.PromptText: return state.promptText;
+                        case StateField.PrePromptText: return state.prePromptText;
                         case StateField.PostPromptText: return state.postPromptText;
                     }
                     return string.Empty;
@@ -160,8 +161,8 @@ public class SceneToSpanishJson : EditorWindow
                 {
                     switch (field)
                     {
-                        case StateField.PromptText:     state.promptText     = value; break;
-                        case StateField.PrePromptText:  state.prePromptText  = value; break;
+                        case StateField.PromptText: state.promptText = value; break;
+                        case StateField.PrePromptText: state.prePromptText = value; break;
                         case StateField.PostPromptText: state.postPromptText = value; break;
                     }
                     return;
@@ -203,6 +204,44 @@ public class SceneToSpanishJson : EditorWindow
 
     /// <summary>State GameObject name -> registry id, used when stepNumberIsIndex is off.</summary>
     private readonly Dictionary<string, string> stateNameToId = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Registry ids of states that are inactive in the scene. Their text is still
+    /// exported - it is a few bytes and stays correct if the step is enabled
+    /// later - but their audio is not: a disabled step never enters the run
+    /// (SimulationManager builds its list from activeInHierarchy children), so
+    /// shipping its narration only bloats the pack with clips nothing can play.
+    /// </summary>
+    private readonly HashSet<string> inactiveStateIds = new HashSet<string>();
+
+    /// <summary>
+    /// Registry ids of the ACTIVE states only, in scan order. This is what a step
+    /// number in an audio file name indexes into when stepNumberIsIndex is on:
+    /// recordings exist only for steps that run, so a disabled step takes no
+    /// number and everything after it moves up one.
+    /// </summary>
+    private readonly List<string> activeStateOrderIds = new List<string>();
+
+    /// <summary>
+    /// Every scanned state paired with its registry id, so the audio step can read
+    /// the AudioClips already assigned to it. See CollectAudioFromStates.
+    /// </summary>
+    private readonly List<(string id, SimulationState state)> scannedStates = new List<(string, SimulationState)>();
+
+    /// <summary>
+    /// Take audio from the clips assigned to each SimulationState (promptAudio /
+    /// prePromptAudio / postPromptAudio) rather than by parsing file names in a
+    /// folder.
+    ///
+    /// This is the mapping TTSAudioGeneratorWindow already produces: pressing
+    /// Generate Audio writes the clip AND assigns it to the exact state and the
+    /// exact field it belongs to. Reading those assignments back is therefore
+    /// exact by construction, while file names cannot be: the generator names
+    /// every clip "{step:000}_v{version:000}.mp3" with no variant marker, so a
+    /// step's prompt, pre-prompt and post-prompt clips are indistinguishable as
+    /// files - they differ only by version number.
+    /// </summary>
+    private bool audioFromStateAssignments = true;
 
     /// <summary>The scene's id registry - found or created fresh each Scan().</summary>
     private LocalizationObjectRegistry registry;
@@ -438,13 +477,30 @@ public class SceneToSpanishJson : EditorWindow
                     BuildPack();
             }
 
-            EditorGUILayout.LabelField(
-                "Audio file names must identify which state + variant they belong to " +
-                "(e.g. 1_pre_es-ES.mp3), matched against the scanned states below.",
-                EditorStyles.wordWrappedMiniLabel);
+            audioFromStateAssignments = EditorGUILayout.ToggleLeft(
+                new GUIContent("Take audio from the clips assigned to each step (recommended)",
+                               "Uses promptAudio / prePromptAudio / postPromptAudio on each SimulationState - " +
+                               "exactly what the TTS Audio Generator's Generate Audio button assigns. " +
+                               "The audio source folder is ignored."),
+                audioFromStateAssignments);
 
-            stepNumberIsIndex = EditorGUILayout.ToggleLeft(
-                "Leading number is a step index, not the state's own name", stepNumberIsIndex);
+            if (audioFromStateAssignments)
+            {
+                EditorGUILayout.LabelField(
+                    "Reads the clip assigned to each step, so prompt / pre / post are never confused " +
+                    "and only the take currently in use is packed. Generate the audio, then Scan, then build.",
+                    EditorStyles.wordWrappedMiniLabel);
+            }
+            else
+            {
+                EditorGUILayout.LabelField(
+                    "Audio file names must identify which state + variant they belong to " +
+                    "(e.g. 1_pre_es-ES.mp3), matched against the scanned states below.",
+                    EditorStyles.wordWrappedMiniLabel);
+
+                stepNumberIsIndex = EditorGUILayout.ToggleLeft(
+                    "Leading number is a step index, not the state's own name", stepNumberIsIndex);
+            }
 
             if (GUILayout.Button("Preview audio mapping", GUILayout.Width(160))) PreviewRename();
         }
@@ -510,6 +566,9 @@ public class SceneToSpanishJson : EditorWindow
         stateOrder.Clear();
         stateOrderIds.Clear();
         stateNameToId.Clear();
+        inactiveStateIds.Clear();
+        activeStateOrderIds.Clear();
+        scannedStates.Clear();
         nextId = 1;
 
         registry = FindOrCreateRegistry();
@@ -518,6 +577,11 @@ public class SceneToSpanishJson : EditorWindow
         // here too, and are recorded in 'claimed' so the generic sweep below
         // does not re-add them under a different, hierarchy-derived id.
         if (includeSimulationStates) ScanSimulationStates();
+
+        // AssistantManager's panels are display targets too, and its label
+        // fields are private, so ClaimStaticUITargets' public-only reflection
+        // never saw them. Must run before the generic sweep below.
+        ClaimAssistantManagerTargets();
 
         int stateRows = rows.Count;
 
@@ -591,8 +655,13 @@ public class SceneToSpanishJson : EditorWindow
             stateOrderIds.Add(stateId);
             stateNameToId[name] = stateId;
 
-            AddStateRow(state, StateField.PromptText,     stateId, $"[{stateId}] {name} - MainText");
-            AddStateRow(state, StateField.PrePromptText,  stateId, $"[{stateId}] {name} - PrePromptText");
+            if (state.gameObject.activeInHierarchy) activeStateOrderIds.Add(stateId);
+            else inactiveStateIds.Add(stateId);
+
+            scannedStates.Add((stateId, state));
+
+            AddStateRow(state, StateField.PromptText, stateId, $"[{stateId}] {name} - MainText");
+            AddStateRow(state, StateField.PrePromptText, stateId, $"[{stateId}] {name} - PrePromptText");
             AddStateRow(state, StateField.PostPromptText, stateId, $"[{stateId}] {name} - PostPromptText");
 
             // The static UI text components are DISPLAY TARGETS, not sources:
@@ -632,7 +701,47 @@ public class SceneToSpanishJson : EditorWindow
     /// </summary>
     private void ClaimStaticUITargets(SimulationState state)
     {
-        FieldInfo[] fields = typeof(SimulationState).GetFields(BindingFlags.Public | BindingFlags.Instance);
+        ClaimLabelFields(state);
+    }
+
+    /// <summary>
+    /// Marks every label AssistantManager drives at runtime as already handled:
+    /// the bot prompt, the pre/post prompt, the bot UI panel and the progress
+    /// readout.
+    ///
+    /// These are display targets exactly like SimulationState's static UI slots -
+    /// their text comes from state.promptText (already exported as MainText) or
+    /// from a counter. Whatever placeholder they happen to hold in the scene when
+    /// it is scanned is never shown to a player, so exporting it produced rows
+    /// for dead text - and, worse, the injector then wrote that frozen string
+    /// into the live panel, so a prompt panel showed one hardcoded sentence
+    /// regardless of the current step.
+    ///
+    /// Their fields are [SerializeField] private, which is why the public-only
+    /// reflection in ClaimStaticUITargets never caught them.
+    /// </summary>
+    private void ClaimAssistantManagerTargets()
+    {
+        AssistantManager[] managers = UnityEngine.Object.FindObjectsByType<AssistantManager>(
+            FindObjectsInactive.Include, FindObjectsSortMode.None);
+
+        for (int i = 0; i < managers.Length; i++)
+            ClaimLabelFields(managers[i]);
+    }
+
+    /// <summary>
+    /// Claims every UniText/TMP_Text field on one component, public or private,
+    /// so the generic sweep skips the labels it points at.
+    ///
+    /// Reflection rather than a hardcoded list so renaming or adding a label
+    /// field does not silently start leaking runtime-driven text into the pack.
+    /// </summary>
+    private void ClaimLabelFields(Component owner)
+    {
+        if (owner == null) return;
+
+        FieldInfo[] fields = owner.GetType().GetFields(
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
 
         for (int i = 0; i < fields.Length; i++)
         {
@@ -643,7 +752,7 @@ public class SceneToSpanishJson : EditorWindow
 
             if (!isLabel) continue;
 
-            Component target = field.GetValue(state) as Component;
+            Component target = field.GetValue(owner) as Component;
             if (target != null) claimed.Add(target);
         }
     }
@@ -1176,7 +1285,7 @@ public class SceneToSpanishJson : EditorWindow
                     case 'n': sb.Append('\n'); break;
                     case 'r': sb.Append('\r'); break;
                     case 't': sb.Append('\t'); break;
-                    default:  sb.Append(next); break;
+                    default: sb.Append(next); break;
                 }
 
                 index += 2;
@@ -1341,7 +1450,10 @@ public class SceneToSpanishJson : EditorWindow
             return;
         }
 
-        List<(string registryId, string variant, string fileName)> audio = CopyAudio(staging, out int skipped);
+        int skipped;
+        List<(string registryId, string variant, string fileName)> audio = audioFromStateAssignments
+            ? CollectAudioFromStates(staging, out skipped)
+            : CopyAudio(staging, out skipped);
         List<GameObjectLocalizationEntry> gameObjects = BuildGameObjectEntries(audio);
 
         SimulationLocalizationRoot root = new SimulationLocalizationRoot
@@ -1438,8 +1550,8 @@ public class SceneToSpanishJson : EditorWindow
             {
                 switch (row.field)
                 {
-                    case StateField.PromptText:     own.MainText = row.translated; break;
-                    case StateField.PrePromptText:  own.PrePromptText = row.translated; break;
+                    case StateField.PromptText: own.MainText = row.translated; break;
+                    case StateField.PrePromptText: own.PrePromptText = row.translated; break;
                     case StateField.PostPromptText: own.PostPromptText = row.translated; break;
                 }
             }
@@ -1471,6 +1583,90 @@ public class SceneToSpanishJson : EditorWindow
     /// A file whose name doesn't resolve to a known state is skipped (counted
     /// in skipped) - there is nothing to attach it to.
     /// </summary>
+    /// <summary>
+    /// Collects audio from the clips already assigned to each SimulationState,
+    /// which is what TTSAudioGeneratorWindow's Generate Audio button leaves
+    /// behind: it saves the mp3 and assigns it to promptAudio / prePromptAudio /
+    /// postPromptAudio on that exact state.
+    ///
+    /// Exact by construction, unlike name matching. The generator writes every
+    /// clip as "{step:000}_v{version:000}.mp3" with no variant marker, so a
+    /// step's three clips differ only by version number and no filename rule can
+    /// tell a pre-prompt from a post-prompt. It also always writes a NEW version
+    /// rather than overwriting, so a folder holds every past take; the assignment
+    /// points at the one that is actually in use.
+    ///
+    /// Inactive states are skipped - see inactiveStateIds.
+    /// </summary>
+    private List<(string registryId, string variant, string fileName)> CollectAudioFromStates(string staging, out int skipped)
+    {
+        List<(string, string, string)> entries = new List<(string, string, string)>();
+        skipped = 0;
+
+        string audioFolder = Path.Combine(staging, "Audio");
+        Directory.CreateDirectory(audioFolder);
+
+        for (int i = 0; i < scannedStates.Count; i++)
+        {
+            (string id, SimulationState state) = scannedStates[i];
+            if (state == null || inactiveStateIds.Contains(id)) continue;
+
+            CopyStateClip(state.promptAudio, id, "Prompt", audioFolder, entries, ref skipped);
+            CopyStateClip(state.prePromptAudio, id, "PrePrompt", audioFolder, entries, ref skipped);
+            CopyStateClip(state.postPromptAudio, id, "PostPrompt", audioFolder, entries, ref skipped);
+        }
+
+        // An empty Audio folder makes the downloader log a misleading warning.
+        if (Directory.Exists(audioFolder) && Directory.GetFiles(audioFolder).Length == 0)
+            Directory.Delete(audioFolder, true);
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Copies one assigned clip into the pack as "{registryId}_{variant}Audio.{ext}".
+    /// A null clip is normal - that state simply has no audio for that variant.
+    /// </summary>
+    private void CopyStateClip(AudioClip clip, string registryId, string variant, string audioFolder,
+                               List<(string, string, string)> entries, ref int skipped)
+    {
+        if (clip == null) return;
+
+        string sourcePath = AssetDatabase.GetAssetPath(clip);
+        if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
+        {
+            Debug.LogWarning($"[SceneToSpanish] '{clip.name}' (id '{registryId}', {variant}) has no file on disk - skipped.");
+            skipped++;
+            return;
+        }
+
+        string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+
+        // The runtime maps extension -> AudioType. Anything else would copy fine
+        // and then silently fail to decode on device.
+        if (extension != ".wav" && extension != ".ogg" && extension != ".mp3")
+        {
+            Debug.LogWarning($"[SceneToSpanish] '{sourcePath}' is not .wav/.ogg/.mp3 - skipped.");
+            skipped++;
+            return;
+        }
+
+        string fileName = $"{registryId}_{variant}Audio{extension}";
+
+        try
+        {
+            File.Copy(sourcePath, Path.Combine(audioFolder, fileName), true);
+        }
+        catch (Exception e)
+        {
+            Debug.LogWarning($"[SceneToSpanish] could not copy '{sourcePath}': {e.Message}");
+            skipped++;
+            return;
+        }
+
+        entries.Add((registryId, variant, fileName));
+    }
+
     private List<(string registryId, string variant, string fileName)> CopyAudio(string staging, out int skipped)
     {
         List<(string, string, string)> entries = new List<(string, string, string)>();
@@ -1503,6 +1699,15 @@ public class SceneToSpanishJson : EditorWindow
             if (string.IsNullOrEmpty(registryId))
             {
                 skipped++;
+                continue;
+            }
+
+            // Disabled step - see inactiveStateIds. Not an error, so it does not
+            // count as skipped, but it is worth saying out loud: a recording that
+            // silently never ships looks like a broken pipeline otherwise.
+            if (inactiveStateIds.Contains(registryId))
+            {
+                Debug.Log($"[SceneToSpanish] '{stem}{extension}' belongs to disabled step id '{registryId}' - not added to the pack.");
                 continue;
             }
 
@@ -1541,12 +1746,14 @@ public class SceneToSpanishJson : EditorWindow
     ///     1_es-ES        -> (id of state "1", Prompt)
     ///     1_pre_es-ES    -> (id of state "1", PrePrompt)
     ///     1_post_es-ES   -> (id of state "1", PostPrompt)
+    ///     1_v001         -> (id of state "1", Prompt)   [take/version tag stripped]
     ///
-    /// Locale tails are stripped, the variant token is pulled out, and what is
-    /// left is the step identifier, resolved to a registry id via
-    /// ResolveStateRegistryId. Order matters: "pre" has the same shape as a
-    /// language code, so variant tokens are excluded from locale stripping or
-    /// "1_pre_es-ES" loses its "pre" and becomes a main prompt.
+    /// Locale tails and version/take tags ("v001", "v2", ...) are stripped, the
+    /// variant token is pulled out, and what is left is the step identifier,
+    /// resolved to a registry id via ResolveStateRegistryId. Order matters:
+    /// "pre" has the same shape as a language code, so variant tokens are
+    /// excluded from locale/version stripping or "1_pre_es-ES" loses its "pre"
+    /// and becomes a main prompt.
     /// </summary>
     private (string registryId, string variant) ResolveAudioTarget(string stem)
     {
@@ -1554,9 +1761,14 @@ public class SceneToSpanishJson : EditorWindow
 
         List<string> parts = new List<string>(stem.Split('_'));
 
-        // Strip trailing locale tokens ("es", "es-ES", and the "US" of "en_US").
+        // Strip trailing locale tokens ("es", "es-ES", and the "US" of "en_US")
+        // and trailing version/take tokens ("v001", "v2", ...) - recordings are
+        // commonly delivered as multiple takes (e.g. "014_v001", "014_v002"),
+        // and without this a take tag rides along as part of the step
+        // identifier, so "014_v001" never matches any state named "014".
         while (parts.Count > 1 && !IsVariantToken(parts[parts.Count - 1])
-                               && LooksLikeLocale(parts[parts.Count - 1]))
+                               && (LooksLikeLocale(parts[parts.Count - 1])
+                                   || LooksLikeVersionTag(parts[parts.Count - 1])))
         {
             parts.RemoveAt(parts.Count - 1);
         }
@@ -1567,9 +1779,9 @@ public class SceneToSpanishJson : EditorWindow
         {
             string low = parts[i].ToLowerInvariant();
 
-            if (low == "pre" || low == "preprompt")        { variant = "PrePrompt";  parts.RemoveAt(i); break; }
-            if (low == "post" || low == "postprompt")      { variant = "PostPrompt"; parts.RemoveAt(i); break; }
-            if (low == "prompt" || low == "main")          { variant = "Prompt";     parts.RemoveAt(i); break; }
+            if (low == "pre" || low == "preprompt") { variant = "PrePrompt"; parts.RemoveAt(i); break; }
+            if (low == "post" || low == "postprompt") { variant = "PostPrompt"; parts.RemoveAt(i); break; }
+            if (low == "prompt" || low == "main") { variant = "Prompt"; parts.RemoveAt(i); break; }
         }
 
         string step = string.Join("_", parts);
@@ -1597,23 +1809,45 @@ public class SceneToSpanishJson : EditorWindow
     }
 
     /// <summary>
+    /// Matches a take/version tag such as "v001", "v2", "V10" - a "v" (or "V")
+    /// followed by one or more digits. Recording deliveries commonly include
+    /// this to distinguish multiple takes of the same line (e.g. "014_v001.mp3",
+    /// "014_v002.mp3"); it names neither a locale nor a prompt variant, so
+    /// without this check it was never stripped and rode along as part of the
+    /// step identifier, breaking every match.
+    /// </summary>
+    private static bool LooksLikeVersionTag(string token)
+    {
+        if (string.IsNullOrEmpty(token)) return false;
+
+        return System.Text.RegularExpressions.Regex.IsMatch(token, @"^[vV]\d+$");
+    }
+
+    /// <summary>
     /// Maps the step token parsed from an audio file name to the matching
     /// state's registry id.
     ///
     /// Off (default): the token IS the state's own GameObject name - right
     /// when states are named "1", "2", "3", matching how the recordings are
     /// numbered.
-    /// On: the token is a 1-based position in the scanned state list, for
-    /// projects whose states are named something else entirely.
+    /// On: the token is a 1-based position among the ACTIVE states, for projects
+    /// whose states are named something else entirely.
+    ///
+    /// Active-only is not an optimisation, it is the numbering the recordings
+    /// actually use: narration is only produced for steps that run, so a
+    /// disabled step consumes no number and "3" means "the third step you play",
+    /// not "the third state in the hierarchy". Counting inactive states here
+    /// shifted every clip after the first disabled step onto the wrong step.
     /// </summary>
     private string ResolveStateRegistryId(string step)
     {
         if (stepNumberIsIndex)
         {
-            if (int.TryParse(step, out int index) && index >= 1 && index <= stateOrderIds.Count)
-                return stateOrderIds[index - 1];
+            if (int.TryParse(step, out int index) && index >= 1 && index <= activeStateOrderIds.Count)
+                return activeStateOrderIds[index - 1];
 
-            Debug.LogWarning($"[SceneToSpanish] step '{step}' is not a valid 1-based state index.");
+            Debug.LogWarning($"[SceneToSpanish] step '{step}' is not a valid 1-based index among " +
+                             $"the {activeStateOrderIds.Count} active states.");
             return null;
         }
 
@@ -1636,9 +1870,68 @@ public class SceneToSpanishJson : EditorWindow
     }
 
 
+    /// <summary>
+    /// Logs the clip assigned to every scanned step and the name it will be packed
+    /// under, so the mapping can be checked before building. Shows steps with no
+    /// clip and disabled steps too - a silently absent step is the failure that is
+    /// hardest to notice.
+    /// </summary>
+    private void PreviewStateAudio()
+    {
+        if (scannedStates.Count == 0)
+        {
+            status = "Scan first - there are no states to read audio from.";
+            return;
+        }
+
+        StringBuilder sb = new StringBuilder("[SceneToSpanish] audio mapping preview (from state assignments):\n");
+        int packed = 0;
+
+        for (int i = 0; i < scannedStates.Count; i++)
+        {
+            (string id, SimulationState state) = scannedStates[i];
+            if (state == null) continue;
+
+            bool disabled = inactiveStateIds.Contains(id);
+            sb.AppendLine($"  [{id}] {state.gameObject.name}{(disabled ? "   (DISABLED - nothing packed)" : "")}");
+
+            if (disabled) continue;
+
+            packed += AppendClipPreview(sb, state.promptAudio, id, "Prompt");
+            packed += AppendClipPreview(sb, state.prePromptAudio, id, "PrePrompt");
+            packed += AppendClipPreview(sb, state.postPromptAudio, id, "PostPrompt");
+        }
+
+        Debug.Log(sb.ToString());
+        status = $"Previewed {packed} clip(s) from state assignments - see the Console.";
+    }
+
+    /// <summary>One preview line for one clip slot. Returns 1 if it would be packed.</summary>
+    private static int AppendClipPreview(StringBuilder sb, AudioClip clip, string registryId, string variant)
+    {
+        if (clip == null)
+        {
+            // Only the main prompt is worth flagging - most steps have no pre/post.
+            if (variant == "Prompt") sb.AppendLine($"      {variant,-10} -> (none assigned)");
+            return 0;
+        }
+
+        string sourcePath = AssetDatabase.GetAssetPath(clip);
+        string extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+
+        sb.AppendLine($"      {variant,-10} -> {registryId}_{variant}Audio{extension}   [{sourcePath}]");
+        return 1;
+    }
+
     /// <summary>Logs how each audio file would be mapped, so it can be checked before building.</summary>
     private void PreviewRename()
     {
+        if (audioFromStateAssignments)
+        {
+            PreviewStateAudio();
+            return;
+        }
+
         if (string.IsNullOrEmpty(audioSourceFolder) || !Directory.Exists(audioSourceFolder))
         {
             status = "Pick an audio source folder first.";
@@ -1660,7 +1953,9 @@ public class SceneToSpanishJson : EditorWindow
 
             string target = string.IsNullOrEmpty(registryId)
                 ? "(no matching state)"
-                : $"{registryId}_{variant}Audio{extension}";
+                : inactiveStateIds.Contains(registryId)
+                    ? $"(disabled step '{registryId}' - not packed)"
+                    : $"{registryId}_{variant}Audio{extension}";
 
             sb.AppendLine($"  {stem}{extension}  ->  {target}");
             shown++;
